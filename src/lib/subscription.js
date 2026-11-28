@@ -498,3 +498,42 @@ export function getSubscriptionStatusState(subscriptionOrAccess) {
           : 'none',
   };
 }
+
+// Remembers, per business, which plan a payment request was already sent for,
+// so the "Send Payment Request" button stays in its sent (gray) state across reloads.
+const PAYMENT_REQUEST_SENT_KEY = 'mms_payment_request_sent';
+
+function readSentPaymentRequests() {
+  try {
+    const raw = localStorage.getItem(PAYMENT_REQUEST_SENT_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSentPaymentRequests(value) {
+  try {
+    localStorage.setItem(PAYMENT_REQUEST_SENT_KEY, JSON.stringify(value));
+  } catch {
+    // Storage is best-effort.
+  }
+}
+
+export function getSentPaymentRequestPlan(businessId) {
+  if (!businessId) return '';
+  return readSentPaymentRequests()[businessId] || '';
+}
+
+export function markPaymentRequestSent(businessId, planKey) {
+  if (!businessId || !planKey) return;
+  writeSentPaymentRequests({ ...readSentPaymentRequests(), [businessId]: planKey });
+}
+
+export function clearPaymentRequestSent(businessId) {
+  if (!businessId) return;
+  const next = readSentPaymentRequests();
+  delete next[businessId];
+  writeSentPaymentRequests(next);
+}
