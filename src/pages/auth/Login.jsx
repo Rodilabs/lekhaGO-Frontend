@@ -2,19 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { api } from '../../lib/api';
-import { hasUnverifiedEmail } from '../../lib/authFlow';
-import { useAuth } from '../../lib/auth';
 import { getVerificationEmail, isEmailVerificationRequiredError } from '../../lib/emailVerification';
-import {
-  buildAppRedirectPath,
-  consumeDemoIntent,
-  isMarketingHost,
-  setBridgeSession,
-} from '../../lib/sessionBridge';
 import { useI18n } from '../../lib/i18n.jsx';
-import { consumeSessionNotice, getBusinessId, setPendingEmailVerification } from '../../lib/storage';
-import { findWorkspace, normalizeWorkspacePayload } from '../../lib/business/workspaces';
+import { consumeSessionNotice, setPendingEmailVerification } from '../../lib/storage';
 import BrandLogo from '../../components/layout/BrandLogo.jsx';
+import GoogleSignInButton from '@/components/auth/GoogleSignInButton.jsx';
+import GoogleSignupForm from '@/components/auth/GoogleSignupForm.jsx';
+import { useCompleteLogin } from '@/hooks/useCompleteLogin';
+import { useGoogleSignIn } from '@/hooks/useGoogleSignIn';
 
 function SpinIcon() {
   return (
@@ -54,7 +49,8 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { setSession, switchWorkspace } = useAuth();
+  const completeLogin = useCompleteLogin();
+  const google = useGoogleSignIn();
   const { t } = useI18n();
   const isDemoLogin = searchParams.get('demo') === '1';
   const [form, setForm] = useState(() => ({
@@ -91,66 +87,7 @@ export default function Login() {
     setStatus({ type: 'info', message: '' });
     try {
       const data = await api.login({ email: form.email, password: form.password });
-      const workspaces = normalizeWorkspacePayload(data).items;
-      const preferredId = form.businessId || getBusinessId();
-      const preferred = findWorkspace(workspaces, preferredId);
-      const loginBusinessId = data.business?.id || '';
-      const resolvedBusinessId = preferred?.id || loginBusinessId;
-      const resolvedRole = data.role || data.user?.role || '';
-      setSession(
-        data.token,
-        data.user,
-        loginBusinessId || resolvedBusinessId,
-        resolvedRole,
-        data.subscription || null,
-        data.business || null,
-        data.businessProfile || null,
-        data.accessControl || data.user?.accessControl || null,
-        data
-      );
-      // A stale business id from a previous (e.g. demo) session must never
-      // hijack a fresh login into the wrong workspace. Only honour the stored
-      // preference when it still belongs to one of the signed-in user's own
-      // workspaces.
-      // A stale business id left over from a previous (possibly demo)
-      // session must never silently hijack a fresh login into the wrong
-      // workspace. Only honour the stored preference when it is one of the
-      // signed-in user's own workspaces.
-      if (preferred?.id && preferred.id !== loginBusinessId && typeof switchWorkspace === 'function') {
-        await switchWorkspace(preferred.id);
-      }
-      if (hasUnverifiedEmail(data.user)) {
-        setPendingEmailVerification({
-          email: data.user?.email || form.email,
-          source: 'login',
-          requestOtpOnOpen: true,
-          resendAvailableAt: 0,
-        });
-        if (resolvedRole === 'staff') {
-          navigate('/app/activate-account');
-          return;
-        }
-      }
-      // Demo intent (user clicked "See demo workspace" on the landing page)
-      // keeps the session on the marketing host instead of bridging to the
-      // app subdomain.
-      const isDemoIntent = consumeDemoIntent();
-      if (isMarketingHost() && !isDemoIntent) {
-        setBridgeSession({
-          token: data.token,
-          user: data.user,
-          role: resolvedRole,
-          businessId: preferred?.id || loginBusinessId || resolvedBusinessId,
-          business: data.business || null,
-          businessProfile: data.businessProfile || null,
-          subscription: data.subscription || null,
-          accessControl: data.accessControl || data.user?.accessControl || null,
-          workspaces: { items: workspaces },
-        });
-        window.location.assign(buildAppRedirectPath('/app'));
-        return;
-      }
-      navigate('/app');
+      await completeLogin(data, { email: form.email, preferredBusinessId: form.businessId });
     } catch (err) {
       if (isEmailVerificationRequiredError(err)) {
         const email = getVerificationEmail(err, form.email);
@@ -183,11 +120,38 @@ export default function Login() {
           <div className="text-center login-animate-fade-down">
             <BrandLogo className="mx-auto block h-10 w-full max-w-[220px]" />
             <h1 className="mt-6 text-4xl font-bold tracking-tight text-ink">
-              {t(isDemoLogin ? 'auth.demoLoginTitle' : 'auth.loginTitle')}
+              {google.signup
+                ? t('auth.google.finishTitle')
+                : t(isDemoLogin ? 'auth.demoLoginTitle' : 'auth.loginTitle')}
             </h1>
             <p className="mt-3 text-lg text-secondary-600">
-              {t(isDemoLogin ? 'auth.demoLoginHeroSubtitle' : 'auth.loginHeroSubtitle')}
+              {google.signup
+                ? t('auth.google.finishSubtitle')
+                : t(isDemoLogin ? 'auth.demoLoginHeroSubtitle' : 'auth.loginHeroSubtitle')}
             </p>
+          </div>
+
+          {google.signup ? (
+            <div className="login-animate-fade-up">
+              <GoogleSignupForm
+                signup={google.signup}
+                onCancel={() => google.resetSignup()}
+                onExpired={(message) => google.resetSignup(message)}
+              />
+            </div>
+          ) : (
+          <>
+          <div className="login-animate-fade-up space-y-6">
+            <GoogleSignInButton
+              onCredential={google.handleCredential}
+              busy={google.busy}
+              error={google.error}
+            />
+            <div className="flex items-center gap-3 text-sm text-secondary-500">
+              <span className="h-px flex-1 bg-secondary-200" />
+              {t('auth.google.or')}
+              <span className="h-px flex-1 bg-secondary-200" />
+            </div>
           </div>
 
           <form onSubmit={handleSubmit} className="login-animate-fade-up space-y-6">
@@ -281,6 +245,8 @@ export default function Login() {
               )}
             </button>
           </form>
+          </>
+          )}
 
           <p className="login-animate-fade-in-delay text-center text-secondary-600">
             {t('auth.noAccount')}{' '}

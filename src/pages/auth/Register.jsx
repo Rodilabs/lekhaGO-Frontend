@@ -19,9 +19,12 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { useI18n } from '../../lib/i18n.jsx';
 import { setPendingEmailVerification } from '../../lib/storage';
-import { getFallbackBusinessTypes } from '../../lib/business/businessProfile';
 import SearchableSelect from '../../components/form/SearchableSelect.jsx';
 import BrandLogo from '../../components/layout/BrandLogo.jsx';
+import GoogleSignInButton from '@/components/auth/GoogleSignInButton.jsx';
+import GoogleSignupForm from '@/components/auth/GoogleSignupForm.jsx';
+import { useGoogleSignIn } from '@/hooks/useGoogleSignIn';
+import { useRegistrationBusinessTypes } from '@/hooks/useRegistrationBusinessTypes';
 
 const inputCls =
   'w-full h-12 rounded-xl border border-secondary-200 bg-surface px-4 text-ink placeholder-secondary-400 ' +
@@ -41,12 +44,6 @@ const typeIconMap = {
 
 function getTypeIcon(type) {
   return typeIconMap[type] || Building2;
-}
-
-function getRegistrationBusinessTypes(items) {
-  return Array.isArray(items)
-    ? items.filter((item) => String(item?.value || '').toLowerCase() !== 'personal')
-    : [];
 }
 
 function buildStatusCopy(status, t) {
@@ -87,27 +84,8 @@ export default function Register() {
   const [status, setStatus] = useState({ type: 'info', message: '' });
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-  const [businessTypes, setBusinessTypes] = useState(() => getRegistrationBusinessTypes(getFallbackBusinessTypes()));
-
-  useEffect(() => {
-    let active = true;
-
-    api.getBusinessTypes()
-      .then((data) => {
-        if (!active) return;
-        const remoteItems = getRegistrationBusinessTypes(data?.items);
-        const items = remoteItems.length ? remoteItems : getRegistrationBusinessTypes(getFallbackBusinessTypes());
-        setBusinessTypes(items);
-      })
-      .catch(() => {
-        if (!active) return;
-        setBusinessTypes(getRegistrationBusinessTypes(getFallbackBusinessTypes()));
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
+  const businessTypes = useRegistrationBusinessTypes();
+  const google = useGoogleSignIn();
 
   useEffect(() => {
     if (!businessTypes.length) return;
@@ -226,14 +204,42 @@ export default function Register() {
             <BrandLogo className="mx-auto mb-4 block h-10 w-full max-w-[220px] lg:mx-0" />
           
           
-            <h1  className="mt-4 text-4xl font-bold tracking-tight text-ink">{t('auth.registerTitle')}</h1>
-            <p className="mt-3 text-lg text-secondary-600">{t('auth.registerSubtitle')}</p>
+            <h1  className="mt-4 text-4xl font-bold tracking-tight text-ink">
+              {t(google.signup ? 'auth.google.finishTitle' : 'auth.registerTitle')}
+            </h1>
+            <p className="mt-3 text-lg text-secondary-600">
+              {t(google.signup ? 'auth.google.finishSubtitle' : 'auth.registerSubtitle')}
+            </p>
           </div>
 
+          {google.signup ? (
+            <div className="rounded-[2rem] border border-primary/10 bg-surface/95 p-6 shadow-soft backdrop-blur sm:p-8">
+              <GoogleSignupForm
+                signup={google.signup}
+                onCancel={() => google.resetSignup()}
+                onExpired={(message) => google.resetSignup(message)}
+              />
+            </div>
+          ) : (
           <form
             onSubmit={handleSubmit}
             className="space-y-6 rounded-[2rem] border border-primary/10 bg-surface/95 p-6 shadow-soft backdrop-blur sm:p-8"
           >
+            <div className="space-y-6">
+              <GoogleSignInButton
+                context="signup"
+                radiusClass="rounded-xl"
+                onCredential={google.handleCredential}
+                busy={google.busy}
+                error={google.error}
+              />
+              <div className="flex items-center gap-3 text-sm text-secondary-500">
+                <span className="h-px flex-1 bg-secondary-200" />
+                {t('auth.google.or')}
+                <span className="h-px flex-1 bg-secondary-200" />
+              </div>
+            </div>
+
             {statusCopy ? (
               <div  id="register-error" className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
                 <p className="font-semibold">{statusCopy.title}</p>
@@ -412,6 +418,7 @@ export default function Register() {
               )}
             </button>
           </form>
+          )}
 
           <p className="text-center text-secondary-600 lg:text-left">
             {t('auth.haveAccount')}{' '}

@@ -515,6 +515,8 @@ export const api = {
     }),
   login: (data) =>
     request("/api/auth/login", { method: "POST", body: JSON.stringify(data) }),
+  google: (data) =>
+    request("/api/auth/google", { method: "POST", body: JSON.stringify(data) }),
   getCurrentUser: () =>
     request(
       "/api/auth/me",
