@@ -1,9 +1,14 @@
-import { useState } from 'react';
-import { ArrowRight, CalendarDays, Clock3, Sparkles, TriangleAlert } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, CalendarDays, Check, Clock3, Sparkles, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { formatMaybeDate } from '../../lib/dates/datetime';
 import { useI18n } from '../../lib/i18n.jsx';
-import { getSubscriptionStatusState, normalizeSubscriptionPayload } from '../../lib/subscription';
+import {
+  getSentPaymentRequestPlan,
+  getSubscriptionStatusState,
+  markPaymentRequestSent,
+  normalizeSubscriptionPayload,
+} from '../../lib/subscription';
 import { buildSettingsTabPath, SUBSCRIPTION_SETTINGS_TAB } from '../../lib/business/settingsTabs';
 import { useAuth } from '../../lib/auth';
 import { api } from '../../lib/api';
@@ -70,12 +75,29 @@ export default function SubscriptionStatusBanner({ subscription }) {
   const { businessId, role, updateSubscription, refreshSession } = useAuth();
   const isOwner = role === 'owner';
   const [paymentLoading, setPaymentLoading] = useState(null);
+  const [requestNotice, setRequestNotice] = useState({ type: '', message: '' });
+  const [sentRequestPlan, setSentRequestPlan] = useState(() => getSentPaymentRequestPlan(businessId));
+
+  useEffect(() => {
+    setSentRequestPlan(getSentPaymentRequestPlan(businessId));
+  }, [businessId]);
+
+  // The "request sent" message hides itself after 3 seconds.
+  useEffect(() => {
+    if (requestNotice.type !== 'success') return undefined;
+    const timer = setTimeout(() => setRequestNotice({ type: '', message: '' }), 3000);
+    return () => clearTimeout(timer);
+  }, [requestNotice]);
 
   if (status.kind === 'none') return null;
+
+  const pendingPlanKey = subscription?.pendingChange?.key || '';
+  const requestSent = Boolean(sentRequestPlan && sentRequestPlan === 'growth' && pendingPlanKey === 'growth');
 
   const handleInitiatePayment = async (provider) => {
     if (!businessId || !isOwner) return;
     setPaymentLoading(provider);
+    setRequestNotice({ type: '', message: '' });
 
     try {
       // 1. Force update to Growth plan yearly first to generate a fresh request and request.id
@@ -93,9 +115,11 @@ export default function SubscriptionStatusBanner({ subscription }) {
         // ignore
       }
 
-      alert(t('settingsPage.subscription.planSaved') || 'Your upgrade request for the Growth Plan has been submitted to the admin for approval.');
+      markPaymentRequestSent(businessId, 'growth');
+      setSentRequestPlan('growth');
+      setRequestNotice({ type: 'success', message: t('settingsPage.subscription.paymentRequestSent') });
     } catch (paymentError) {
-      alert(paymentError.message || 'Payment initiation failed. Please try again.');
+      setRequestNotice({ type: 'error', message: paymentError.message || t('auth.errors.generic') });
     } finally {
       setPaymentLoading(null);
     }
@@ -189,19 +213,41 @@ export default function SubscriptionStatusBanner({ subscription }) {
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2.5 flex-wrap">
+        <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
           {isOwner && (status.kind === 'expired' || status.kind === 'trial-expiring') ? (
+            <>
               <button
                 type="button"
                 onClick={() => handleInitiatePayment('manual')}
-                disabled={Boolean(paymentLoading)}
-                className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-50"
+                disabled={Boolean(paymentLoading) || requestSent}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold shadow-sm transition ${
+                  requestSent
+                    ? 'cursor-not-allowed bg-secondary-200 text-secondary-500 dark:bg-slate-800 dark:text-slate-400'
+                    : 'bg-indigo-600 text-white hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-50'
+                }`}
               >
                 {paymentLoading ? (
                   <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                ) : requestSent ? (
+                  <Check size={14} aria-hidden />
                 ) : null}
-                Send Payment Request
+                {requestSent
+                  ? t('settingsPage.subscription.paymentRequestSentCta')
+                  : t('settingsPage.subscription.sendPaymentRequestCta')}
               </button>
+              {requestNotice.message ? (
+                <p
+                  role={requestNotice.type === 'error' ? 'alert' : 'status'}
+                  className={`text-xs font-semibold ${
+                    requestNotice.type === 'error'
+                      ? 'text-rose-700 dark:text-rose-200'
+                      : 'text-emerald-700 dark:text-emerald-200'
+                  }`}
+                >
+                  {requestNotice.message}
+                </p>
+              ) : null}
+            </>
           ) : (
             <Link
               className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold shadow-sm transition hover:-translate-y-0.5 ${
