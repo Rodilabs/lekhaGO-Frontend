@@ -40,6 +40,7 @@ import {
   requiresBankSelection,
 } from "../../lib/money/payments";
 import { getDueWhatsAppMessage, getWhatsAppLink } from "../../lib/integrations/whatsapp.js";
+import { useWhatsAppSender } from "@/hooks/useWhatsAppSender";
 import {
   mergeLookupEntities,
   normalizeLookupParty,
@@ -96,6 +97,7 @@ const STATUS_STEPS = [
 
 export default function Services() {
   const { t } = useI18n();
+  const whatsAppSender = useWhatsAppSender();
   const { businessId, user, canManageFeature } = useAuth();
   const canManageServices = canManageFeature("services");
   const [searchParams, setSearchParams] = useSearchParams();
@@ -788,6 +790,7 @@ export default function Services() {
           amount: selectedPartyBalanceMeta.absoluteAmount.toFixed(2),
         })
       : "",
+    whatsAppSender,
   );
   const selectedPartyWhatsAppLink = getWhatsAppLink(
     selectedParty?.phone,
