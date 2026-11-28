@@ -2275,7 +2275,7 @@ const dictionaries = {
       bankRequired: 'Select a bank for bank payments.',
       balancePrefix: 'Balance',
       bankBalanceHint: 'Current balance: {{amount}}',
-      noBanks: 'No active banks available. Add one in Banks first.',
+      noBanks: 'No active banks yet. Add one below.',
     },
     auth: {
       loginTitle: 'Welcome back',
@@ -4730,7 +4730,7 @@ const dictionaries = {
       bankRequired: 'बैंक भुक्तानीका लागि बैंक छान्नुहोस्।',
       balancePrefix: 'ब्यालेन्स',
       bankBalanceHint: 'हालको ब्यालेन्स: {{amount}}',
-      noBanks: 'कुनै सक्रिय बैंक छैन। पहिले बैंक सेक्सनमा बैंक थप्नुहोस्।',
+      noBanks: 'अहिलेसम्म कुनै सक्रिय बैंक छैन। तल बैंक थप्नुहोस्।',
     },
     auth: {
       loginTitle: 'फेरि स्वागत छ',
