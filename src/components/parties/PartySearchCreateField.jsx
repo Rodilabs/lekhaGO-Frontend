@@ -7,6 +7,7 @@ import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { normalizeLookupParty } from '../../lib/lookups.js';
 import { getPartyBalanceMeta } from '../../lib/money/partyBalances.js';
 import { getDueWhatsAppMessage, getWhatsAppLink } from '../../lib/integrations/whatsapp.js';
+import { useWhatsAppSender } from '@/hooks/useWhatsAppSender';
 
 function getInitials(name = '') {
   const trimmed = String(name || '').trim();
@@ -30,6 +31,7 @@ export default function PartySearchCreateField({
   className = '',
 }) {
   const { t } = useI18n();
+  const whatsAppSender = useWhatsAppSender();
   const containerRef = useRef(null);
   const dropdownRef = useRef(null);
   const [query, setQuery] = useState('');
@@ -72,6 +74,7 @@ export default function PartySearchCreateField({
           amount: balanceMeta.absoluteAmount.toFixed(2),
         })
       : '',
+    whatsAppSender,
   );
   const whatsappLink = getWhatsAppLink(selected?.phone, whatsappMessage);
 

@@ -53,6 +53,7 @@ import {
 import { buildPaymentPayload, requiresBankSelection } from "../../lib/money/payments";
 import { normalizePaymentType } from "../../lib/money/paymentType";
 import { getDueWhatsAppMessage, getWhatsAppLink } from "../../lib/integrations/whatsapp.js";
+import { useWhatsAppSender } from "@/hooks/useWhatsAppSender";
 
 const emptyForm = {
   name: "",
@@ -337,6 +338,7 @@ function mergeUniqueStatementRows(existing = [], incoming = []) {
 export default function Parties() {
   // const { canManageFeature } = useAuth();
   const { t } = useI18n();
+  const whatsAppSender = useWhatsAppSender();
   const { settings: bizSettings } = useBusinessSettings();
   const canManageParties = true;
   const navigate = useNavigate();
@@ -765,6 +767,7 @@ export default function Parties() {
           amount: selectedBalanceMeta.absoluteAmount.toFixed(2),
         })
       : "",
+    whatsAppSender,
   );
   const selectedPartyWhatsAppLink = getWhatsAppLink(
     selectedPartyView?.phone,
