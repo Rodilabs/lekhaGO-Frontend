@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   Minus,
@@ -8,25 +8,44 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
-import { getVatAmount } from "@/pages/services/serviceOrderUtils.js";
+import { getVatAmount, hasSecondaryUnit } from "@/pages/services/serviceOrderUtils.js";
+import { UnitSwitch } from "@/components/services/ServiceItemPicker.jsx";
 
-function NumberField({ id, label, value, onChange, step = "0.01", suffix }) {
+const fieldLabel =
+  "text-[11px] font-semibold uppercase tracking-[0.14em] text-secondary-400";
+
+function NumberField({
+  id,
+  label,
+  value,
+  onChange,
+  step = "0.01",
+  suffix,
+  invalid = false,
+  inputRef,
+  placeholder,
+}) {
   return (
     <div className="min-w-0">
       <label
         htmlFor={id}
-        className="text-[11px] font-semibold uppercase tracking-[0.14em] text-secondary-400"
+        className={`${fieldLabel} ${invalid ? "!text-rose-600 dark:!text-rose-300" : ""}`}
       >
         {label}
       </label>
       <div className="relative mt-1">
         <input
           id={id}
-          className="input min-h-[44px] w-full text-base tabular-nums sm:text-sm"
+          ref={inputRef}
+          className={`input min-h-[40px] w-full py-2 text-base tabular-nums sm:text-sm ${suffix ? "pr-8" : ""} ${
+            invalid ? "!border-rose-400 focus:!ring-rose-100 dark:focus:!ring-rose-900/40" : ""
+          }`}
           type="number"
           inputMode="decimal"
           min="0"
           step={step}
+          placeholder={placeholder}
+          aria-invalid={invalid || undefined}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           onFocus={(event) => event.target.select()}
@@ -55,39 +74,57 @@ function BillLine({
   const taxRate = Number(item.taxRate || 0);
   const discount = Number(item.discount || 0);
   const hasExtras = taxRate > 0 || discount > 0;
-  const [open, setOpen] = useState(hasExtras);
+  const [open, setOpen] = useState(false);
+  const priceRef = useRef(null);
   const quantity = Number(item.quantity || 0);
   const vat = getVatAmount(item.lineTotal, item.taxRate);
+  const missingPrice = !(Number(item.unitPrice) > 0);
   const name = isService
     ? item.description
     : product?.name || item.description || t("services.productLine");
   const idBase = `bill-line-${item._key}`;
+  const showUnitSwitch = !isService && hasSecondaryUnit(product);
+
+  // A line added without a saved price is ready for the price to be typed.
+  useEffect(() => {
+    if (highlighted && missingPrice) priceRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [highlighted]);
+
+  const extrasSummary = [
+    taxRate > 0 ? t("services.vatPercent", { rate: Number(taxRate.toFixed(2)) }) : "",
+    discount > 0 ? `−${money(discount)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <li
       className={`rounded-2xl border bg-white p-3 transition-shadow duration-300 dark:bg-slate-900/60 ${
         highlighted
           ? "border-primary-400 shadow-[0_0_0_3px] shadow-primary-200/80 dark:border-primary-500 dark:shadow-primary-900/60"
-          : "border-secondary-200/80 dark:border-slate-800"
+          : missingPrice
+            ? "border-rose-200 dark:border-rose-900/50"
+            : "border-secondary-200/80 dark:border-slate-800"
       }`}
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2.5">
         <span
           aria-hidden="true"
-          className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
             isService
               ? "bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
               : "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
           }`}
         >
-          {isService ? <Wrench size={16} /> : <Package size={16} />}
+          {isService ? <Wrench size={15} /> : <Package size={15} />}
         </span>
 
         <div className="min-w-0 flex-1">
           {isService ? (
             <input
               aria-label={t("services.serviceName")}
-              className="w-full rounded-lg border border-transparent bg-transparent px-1.5 py-1 -ml-1.5 text-sm font-semibold text-ink outline-none hover:border-secondary-200 focus:border-primary-400 focus:ring-2 focus:ring-primary-100 dark:text-slate-100 dark:hover:border-slate-700 dark:focus:ring-primary-900/40"
+              className="-ml-1.5 w-full rounded-lg border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-ink outline-none hover:border-secondary-200 focus:border-primary-400 focus:ring-2 focus:ring-primary-100 dark:text-slate-100 dark:hover:border-slate-700 dark:focus:ring-primary-900/40"
               placeholder={t("services.serviceName")}
               value={item.description}
               onChange={(event) =>
@@ -95,7 +132,7 @@ function BillLine({
               }
             />
           ) : (
-            <p className="truncate py-1 text-sm font-semibold text-ink dark:text-slate-100">
+            <p className="truncate py-0.5 text-sm font-semibold text-ink dark:text-slate-100">
               {name}
             </p>
           )}
@@ -115,15 +152,22 @@ function BillLine({
             </p>
           ) : null}
         </div>
+
+        <button
+          type="button"
+          onClick={() => onRemove(item._key)}
+          aria-label={t("services.removeItemAria", { name: name || "" })}
+          className="-mr-1 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-rose-500 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 dark:text-rose-300 dark:hover:bg-rose-900/20"
+        >
+          <Trash2 size={16} aria-hidden="true" />
+        </button>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-end gap-2">
+      <div className="mt-2.5 flex flex-wrap items-end gap-2">
         {!isService ? (
-          <div>
-            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-secondary-400">
-              {t("services.qty")}
-            </span>
-            <div className="mt-1 flex h-11 items-center rounded-xl border border-secondary-200 dark:border-slate-700">
+          <div className="shrink-0">
+            <span className={fieldLabel}>{t("services.qty")}</span>
+            <div className="mt-1 flex h-10 items-center rounded-xl border border-secondary-200 dark:border-slate-700">
               <button
                 type="button"
                 aria-label={t("services.decreaseQty")}
@@ -131,13 +175,13 @@ function BillLine({
                 onClick={() =>
                   onUpdate(item._key, { quantity: String(Math.max(quantity - 1, 1)) })
                 }
-                className="flex h-11 w-11 items-center justify-center rounded-l-xl text-secondary-600 hover:bg-secondary-100 disabled:opacity-40 dark:text-secondary-300 dark:hover:bg-slate-800"
+                className="flex h-10 w-10 items-center justify-center rounded-l-xl text-secondary-600 hover:bg-secondary-100 disabled:opacity-40 dark:text-secondary-300 dark:hover:bg-slate-800"
               >
-                <Minus size={16} aria-hidden="true" />
+                <Minus size={15} aria-hidden="true" />
               </button>
               <input
                 aria-label={t("services.qty")}
-                className="h-full w-14 border-0 bg-transparent text-center text-base font-semibold tabular-nums outline-none focus:ring-0 dark:border-slate-700 dark:text-slate-100 sm:text-sm"
+                className="h-full w-12 border-0 bg-transparent p-0 text-center text-base font-semibold tabular-nums outline-none focus:ring-0 dark:text-slate-100 sm:text-sm"
                 type="number"
                 inputMode="decimal"
                 min="0"
@@ -154,57 +198,79 @@ function BillLine({
                 onClick={() =>
                   onUpdate(item._key, { quantity: String(quantity + 1) })
                 }
-                className="flex h-11 w-11 items-center justify-center rounded-r-xl text-secondary-600 hover:bg-secondary-100 dark:text-secondary-300 dark:hover:bg-slate-800"
+                className="flex h-10 w-10 items-center justify-center rounded-r-xl text-secondary-600 hover:bg-secondary-100 dark:text-secondary-300 dark:hover:bg-slate-800"
               >
-                <Plus size={16} aria-hidden="true" />
+                <Plus size={15} aria-hidden="true" />
               </button>
             </div>
           </div>
         ) : null}
 
-        <div className="w-32 min-w-0 flex-1 sm:flex-none">
+        <div className="min-w-[96px] flex-1">
           <NumberField
             id={`${idBase}-price`}
-            label={isService ? t("services.price") : t("services.unitPriceShort")}
+            inputRef={priceRef}
+            label={
+              missingPrice
+                ? t("services.enterPrice")
+                : isService
+                  ? t("services.price")
+                  : t("services.unitPriceShort")
+            }
+            placeholder="0.00"
+            invalid={missingPrice}
             value={item.unitPrice}
             onChange={(value) => onUpdate(item._key, { unitPrice: value })}
           />
         </div>
 
-        <div className="ml-auto flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setOpen((prev) => !prev)}
-            aria-expanded={open}
-            aria-controls={`${idBase}-extras`}
-            className={`flex min-h-[44px] items-center gap-1 rounded-xl px-3 text-xs font-semibold transition-colors ${
-              hasExtras
-                ? "bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-200"
-                : "text-secondary-500 hover:bg-secondary-100 dark:hover:bg-slate-800"
-            }`}
-          >
-            {t("services.taxAndDiscount")}
-            <ChevronDown
-              size={14}
-              aria-hidden="true"
-              className={`transition-transform duration-150 ${open ? "rotate-180" : ""}`}
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => onRemove(item._key)}
-            aria-label={t("services.removeItemAria", { name: name || "" })}
-            className="flex h-11 w-11 items-center justify-center rounded-xl text-rose-500 hover:bg-rose-50 dark:text-rose-300 dark:hover:bg-rose-900/20"
-          >
-            <Trash2 size={16} aria-hidden="true" />
-          </button>
-        </div>
+        {showUnitSwitch ? (
+          <div className="min-w-[132px] flex-1">
+            <span className={fieldLabel}>{t("products.unitType")}</span>
+            <div className="mt-1">
+              <UnitSwitch
+                product={product}
+                value={item.unitType || "primary"}
+                label={t("products.unitType")}
+                onChange={(value) =>
+                  onUpdate(item._key, {
+                    unitType: value,
+                    actualUnit:
+                      (value === "secondary" ? product.secondaryUnit : product.primaryUnit) || "",
+                  })
+                }
+              />
+            </div>
+          </div>
+        ) : null}
       </div>
+
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-controls={`${idBase}-extras`}
+        className={`mt-2 flex min-h-[36px] w-full min-w-0 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+          hasExtras
+            ? "bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-200"
+            : "text-secondary-500 hover:bg-secondary-100 dark:hover:bg-slate-800"
+        }`}
+      >
+        <span className="shrink-0">{t("services.taxAndDiscount")}</span>
+        {extrasSummary ? (
+          <span className="truncate font-medium tabular-nums opacity-80">· {extrasSummary}</span>
+        ) : null}
+        <ChevronDown
+          size={14}
+          aria-hidden="true"
+          className={`ml-auto shrink-0 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
+        />
+      </button>
 
       {open ? (
         <div
           id={`${idBase}-extras`}
-          className="mt-3 grid grid-cols-2 gap-2 rounded-xl bg-mist/80 p-2.5 dark:bg-slate-950/50"
+          className="mt-2 grid grid-cols-2 gap-2 rounded-xl bg-mist/80 p-2.5 dark:bg-slate-950/50"
         >
           <NumberField
             id={`${idBase}-tax`}
@@ -220,35 +286,6 @@ function BillLine({
             value={item.discount ?? "0"}
             onChange={(value) => onUpdate(item._key, { discount: value })}
           />
-          {!isService && product?.secondaryUnit ? (
-            <div className="col-span-2">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-secondary-400">
-                {t("products.unitType")}
-              </span>
-              <div className="mt-1 grid grid-cols-2 gap-1 rounded-xl bg-secondary-100 p-1 dark:bg-slate-900">
-                {[
-                  ["primary", product.primaryUnit || t("products.primaryUnit")],
-                  ["secondary", product.secondaryUnit],
-                ].map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={(item.unitType || "primary") === value}
-                    onClick={() =>
-                      onUpdate(item._key, { unitType: value, actualUnit: label })
-                    }
-                    className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
-                      (item.unitType || "primary") === value
-                        ? "bg-white text-ink shadow-sm dark:bg-slate-800 dark:text-slate-100"
-                        : "text-secondary-500"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
         </div>
       ) : null}
     </li>

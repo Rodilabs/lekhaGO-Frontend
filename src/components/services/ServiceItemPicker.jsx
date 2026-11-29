@@ -4,8 +4,15 @@ import { api } from "@/lib/api";
 import { normalizeLookupProduct } from "@/lib/lookups.js";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { toAvailableUnitQuantity } from "@/lib/inventory/stockAvailability.js";
+import {
+  getBilledPrimaryQuantity,
+  getProductUnitPrice,
+  hasSecondaryUnit,
+  isServiceProduct,
+} from "@/pages/services/serviceOrderUtils.js";
 
 const PAGE_SIZE = 24;
+const SAVED_SERVICES_LIMIT = 100;
 const ALL = "__all__";
 
 function getCategoryName(raw = {}) {
@@ -22,6 +29,17 @@ export function toPickerProduct(raw = {}) {
     taxRate: Number(raw?.taxRate ?? raw?.Product?.taxRate ?? 0) || 0,
     categoryName: getCategoryName(raw),
   };
+}
+
+/** "Case (cs)" → "cs"; plain names stay as they are. */
+export function shortUnit(unit) {
+  const value = String(unit || "").trim();
+  const match = value.match(/\(([^)]+)\)/);
+  return (match && match[1] ? match[1] : value).trim();
+}
+
+function formatQty(value) {
+  return Number(Number(value || 0).toFixed(2));
 }
 
 function TabButton({ active, icon: Icon, label, count, onClick, id, controls }) {
@@ -50,65 +68,176 @@ function TabButton({ active, icon: Icon, label, count, onClick, id, controls }) 
   );
 }
 
-function ProductTile({ product, qtyInBill, disabled, onAdd, money, t }) {
-  const available = toAvailableUnitQuantity(product, "primary", product);
-  const outOfStock = available <= 0;
+/** Two-way switch between a product's main unit and its second unit. */
+export function UnitSwitch({ product, value, onChange, label, size = "md" }) {
+  const options = [
+    ["primary", product.primaryUnit || "—"],
+    ["secondary", product.secondaryUnit],
+  ];
+  const height = size === "sm" ? "min-h-[32px] text-[11px]" : "min-h-[36px] text-xs";
+  return (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="grid grid-cols-2 gap-0.5 rounded-lg bg-secondary-100 p-0.5 dark:bg-slate-800"
+    >
+      {options.map(([unitType, unit]) => {
+        const selected = (value || "primary") === unitType;
+        return (
+          <button
+            key={unitType}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            title={unit}
+            onClick={(event) => {
+              event.stopPropagation();
+              onChange(unitType);
+            }}
+            className={`${height} min-w-0 truncate rounded-md px-2 font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 ${
+              selected
+                ? "bg-white text-ink shadow-sm dark:bg-slate-950 dark:text-slate-100"
+                : "text-secondary-500 hover:text-ink dark:text-secondary-400"
+            }`}
+          >
+            {shortUnit(unit)}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProductTile({ product, items, skipStockCheck, onAdd, money, t }) {
+  const twoUnits = hasSecondaryUnit(product);
+  const [unitType, setUnitType] = useState("primary");
+  const activeUnit = twoUnits ? unitType : "primary";
+  const rate = Number(product.conversionRate || 0);
+
+  const availablePrimary = toAvailableUnitQuantity(product, "primary", product);
+  const billedPrimary = getBilledPrimaryQuantity(items, product.id, rate);
+  const toActive = (primaryQty) => (activeUnit === "secondary" ? primaryQty * rate : primaryQty);
+  const available = toActive(availablePrimary);
+  const remaining = toActive(availablePrimary - billedPrimary);
+  const outOfStock = availablePrimary <= 0;
   const lowStock = !outOfStock && available <= 5;
+  const disabled = !skipStockCheck && remaining < 1;
+
+  const unitPrice = getProductUnitPrice(product, activeUnit);
+  const unitName = shortUnit(activeUnit === "secondary" ? product.secondaryUnit : product.primaryUnit);
+  const qtyInBill = items
+    .filter(
+      (item) =>
+        item.itemType === "part" &&
+        String(item.productId) === String(product.id) &&
+        (item.unitType || "primary") === activeUnit,
+    )
+    .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
 
   return (
-    <button
-      type="button"
-      onClick={() => onAdd(product)}
-      disabled={disabled}
-      aria-label={t("services.addProductAria", { name: product.name })}
-      className={`group relative flex min-h-[132px] flex-col rounded-2xl border p-3 text-left transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 motion-safe:active:scale-[0.97] ${
+    <div
+      className={`relative flex min-h-[120px] flex-col rounded-2xl border transition duration-150 ${
         qtyInBill > 0
           ? "border-primary-300 bg-primary-50/70 dark:border-primary-700/60 dark:bg-primary-900/20"
           : "border-secondary-200 bg-white hover:border-primary-200 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-600"
-      } ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+      } ${disabled ? "opacity-60" : ""}`}
     >
-      {qtyInBill > 0 ? (
+      <button
+        type="button"
+        onClick={() => onAdd(product, activeUnit)}
+        disabled={disabled}
+        aria-label={t("services.addProductAria", { name: product.name })}
+        className="flex flex-1 flex-col rounded-2xl p-3 pb-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 disabled:cursor-not-allowed motion-safe:active:scale-[0.98]"
+      >
+        {qtyInBill > 0 ? (
+          <span className="absolute right-2 top-2 flex h-6 min-w-[24px] items-center justify-center rounded-full bg-primary-600 px-1.5 text-xs font-bold tabular-nums text-white">
+            {formatQty(qtyInBill)}
+          </span>
+        ) : null}
+        <div className="flex items-start gap-2 pr-6">
+          {product.imageUrl ? (
+            <img
+              src={product.imageUrl}
+              alt=""
+              className="h-9 w-9 shrink-0 rounded-xl border border-secondary-200 object-cover dark:border-slate-700"
+            />
+          ) : (
+            <span
+              aria-hidden="true"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-sm font-bold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+            >
+              {product.name?.charAt(0).toUpperCase() || "P"}
+            </span>
+          )}
+          <p className="line-clamp-2 min-w-0 text-sm font-semibold leading-snug text-ink dark:text-slate-100">
+            {product.name}
+          </p>
+        </div>
+        <div className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 pt-2">
+          <span className="text-sm font-bold tabular-nums text-ink dark:text-slate-100">
+            {unitPrice > 0 ? money(unitPrice) : t("services.setPrice")}
+            {unitName ? (
+              <span className="text-[11px] font-medium text-secondary-400"> / {unitName}</span>
+            ) : null}
+          </span>
+          <span
+            className={`text-[11px] font-semibold tabular-nums ${
+              outOfStock
+                ? "text-rose-600 dark:text-rose-300"
+                : lowStock
+                  ? "text-amber-600 dark:text-amber-300"
+                  : "text-secondary-400"
+            }`}
+          >
+            {outOfStock
+              ? t("services.outOfStock")
+              : t("services.inStockUnit", { count: formatQty(available), unit: unitName })}
+          </span>
+        </div>
+      </button>
+      {twoUnits ? (
+        <div className="px-3 pb-3">
+          <UnitSwitch
+            product={product}
+            value={activeUnit}
+            onChange={setUnitType}
+            label={t("products.unitType")}
+            size="sm"
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SavedServiceTile({ service, count, onAdd, money, t }) {
+  const price = Number(service.salePrice || 0);
+  return (
+    <button
+      type="button"
+      onClick={() => onAdd(service)}
+      aria-label={t("services.addProductAria", { name: service.name })}
+      className={`relative flex min-h-[76px] flex-col rounded-2xl border p-3 text-left transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 motion-safe:active:scale-[0.98] ${
+        count > 0
+          ? "border-primary-300 bg-primary-50/70 dark:border-primary-700/60 dark:bg-primary-900/20"
+          : "border-secondary-200 bg-white hover:border-primary-200 hover:shadow-sm dark:border-slate-800 dark:bg-slate-900/60 dark:hover:border-slate-600"
+      }`}
+    >
+      {count > 0 ? (
         <span className="absolute right-2 top-2 flex h-6 min-w-[24px] items-center justify-center rounded-full bg-primary-600 px-1.5 text-xs font-bold tabular-nums text-white">
-          {Number(qtyInBill)}
+          {count}
         </span>
       ) : null}
-      {product.imageUrl ? (
-        <img
-          src={product.imageUrl}
-          alt=""
-          className="h-10 w-10 rounded-xl border border-secondary-200 object-cover dark:border-slate-700"
-        />
-      ) : (
-        <span
-          aria-hidden="true"
-          className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-sm font-bold text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
-        >
-          {product.name?.charAt(0).toUpperCase() || "P"}
-        </span>
-      )}
-      <p className="mt-2 line-clamp-2 text-sm font-semibold leading-snug text-ink dark:text-slate-100">
-        {product.name}
+      <p className="line-clamp-2 pr-6 text-sm font-semibold leading-snug text-ink dark:text-slate-100">
+        {service.name}
       </p>
-      <div className="mt-auto flex items-end justify-between gap-2 pt-2">
-        <span className="text-sm font-bold tabular-nums text-ink dark:text-slate-100">
-          {money(product.salePrice)}
-        </span>
-        <span
-          className={`text-[11px] font-semibold tabular-nums ${
-            outOfStock
-              ? "text-rose-600 dark:text-rose-300"
-              : lowStock
-                ? "text-amber-600 dark:text-amber-300"
-                : "text-secondary-400"
-          }`}
-        >
-          {outOfStock
-            ? t("services.outOfStock")
-            : t("services.inStock", {
-                count: Number(available.toFixed(2)),
-              })}
-        </span>
-      </div>
+      <span
+        className={`mt-auto pt-1.5 text-sm font-bold tabular-nums ${
+          price > 0 ? "text-ink dark:text-slate-100" : "text-amber-600 dark:text-amber-300"
+        }`}
+      >
+        {price > 0 ? money(price) : t("services.setPrice")}
+      </span>
     </button>
   );
 }
@@ -120,6 +249,7 @@ export default function ServiceItemPicker({
   skipStockCheck,
   onAddProduct,
   onAddService,
+  onAddSavedService,
 }) {
   const [tab, setTab] = useState("products");
 
@@ -130,6 +260,7 @@ export default function ServiceItemPicker({
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [hasMore, setHasMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const requestIdRef = useRef(0);
@@ -164,15 +295,18 @@ export default function ServiceItemPicker({
         ...(category !== ALL ? { category } : {}),
       });
       if (requestId !== requestIdRef.current) return;
-      const next = (response?.items || [])
+      const page = (response?.items || [])
         .map(toPickerProduct)
         .filter((product) => product.id);
+      // Services have no stock; they live on the Services tab.
+      const next = page.filter((product) => !isServiceProduct(product));
       setProducts((prev) => (offset === 0 ? next : [...prev, ...next]));
+      setNextOffset(offset + page.length);
       const total = Number(response?.total);
       setHasMore(
         Number.isFinite(total)
-          ? offset + next.length < total
-          : next.length === PAGE_SIZE,
+          ? offset + page.length < total
+          : page.length === PAGE_SIZE,
       );
     } catch (err) {
       if (requestId !== requestIdRef.current) return;
@@ -187,26 +321,54 @@ export default function ServiceItemPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch, category]);
 
-  const qtyByProduct = useMemo(() => {
-    const map = {};
-    items.forEach((item) => {
-      if (item.itemType !== "part" || !item.productId) return;
-      const key = String(item.productId);
-      map[key] = (map[key] || 0) + Number(item.quantity || 0);
-    });
-    return map;
-  }, [items]);
-
   const serviceCount = items.filter((item) => item.itemType === "labor").length;
   const productCount = items.filter((item) => item.itemType === "part").length;
 
   // ── Services ──
   const [serviceName, setServiceName] = useState("");
   const [servicePrice, setServicePrice] = useState("");
+  const [savedServices, setSavedServices] = useState([]);
   const serviceNameRef = useRef(null);
   const servicePriceRef = useRef(null);
   const canAddService =
-    Boolean(serviceName.trim()) || Number(servicePrice || 0) > 0;
+    Boolean(serviceName.trim()) && Number(servicePrice || 0) > 0;
+
+  useEffect(() => {
+    let active = true;
+    api
+      .listProducts({ itemType: "service", limit: SAVED_SERVICES_LIMIT, offset: 0, sort: "name" })
+      .then((response) => {
+        if (!active) return;
+        setSavedServices(
+          (response?.items || [])
+            .map(toPickerProduct)
+            .filter((product) => product.id && isServiceProduct(product)),
+        );
+      })
+      .catch(() => active && setSavedServices([]));
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const serviceQuery = serviceName.trim().toLowerCase();
+  const visibleSavedServices = useMemo(
+    () =>
+      serviceQuery
+        ? savedServices.filter((service) => service.name.toLowerCase().includes(serviceQuery))
+        : savedServices,
+    [savedServices, serviceQuery],
+  );
+
+  const countByServiceName = useMemo(() => {
+    const map = {};
+    items.forEach((item) => {
+      if (item.itemType !== "labor") return;
+      const key = String(item.description || "").trim().toLowerCase();
+      if (key) map[key] = (map[key] || 0) + 1;
+    });
+    return map;
+  }, [items]);
 
   const recentServices = useMemo(() => {
     const seen = new Set();
@@ -217,13 +379,17 @@ export default function ServiceItemPicker({
   }, [items]);
 
   const submitService = () => {
-    if (!canAddService) {
+    if (!serviceName.trim()) {
       serviceNameRef.current?.focus();
+      return;
+    }
+    if (!(Number(servicePrice || 0) > 0)) {
+      servicePriceRef.current?.focus();
       return;
     }
     onAddService({
       description: serviceName.trim(),
-      unitPrice: servicePrice === "" ? "0" : servicePrice,
+      unitPrice: servicePrice,
     });
     setServiceName("");
     setServicePrice("");
@@ -345,32 +511,24 @@ export default function ServiceItemPicker({
 
           {products.length > 0 ? (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
-              {products.map((product) => {
-                const available = toAvailableUnitQuantity(
-                  product,
-                  "primary",
-                  product,
-                );
-                const inBill = qtyByProduct[String(product.id)] || 0;
-                return (
-                  <ProductTile
-                    key={product.id}
-                    product={product}
-                    qtyInBill={inBill}
-                    disabled={!skipStockCheck && available <= inBill}
-                    onAdd={onAddProduct}
-                    money={money}
-                    t={t}
-                  />
-                );
-              })}
+              {products.map((product) => (
+                <ProductTile
+                  key={product.id}
+                  product={product}
+                  items={items}
+                  skipStockCheck={skipStockCheck}
+                  onAdd={onAddProduct}
+                  money={money}
+                  t={t}
+                />
+              ))}
             </div>
           ) : loading ? (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4" aria-hidden="true">
               {Array.from({ length: 8 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="h-[132px] rounded-2xl bg-secondary-100 motion-safe:animate-pulse dark:bg-slate-800/70"
+                  className="h-[120px] rounded-2xl bg-secondary-100 motion-safe:animate-pulse dark:bg-slate-800/70"
                 />
               ))}
             </div>
@@ -383,11 +541,11 @@ export default function ServiceItemPicker({
             </div>
           ) : null}
 
-          {hasMore && products.length > 0 ? (
+          {hasMore ? (
             <button
               type="button"
               className="btn-ghost min-h-[44px] w-full"
-              onClick={() => loadProducts(products.length)}
+              onClick={() => loadProducts(nextOffset)}
               disabled={loading}
             >
               {loading ? t("common.loading") : t("services.loadMore")}
@@ -457,6 +615,26 @@ export default function ServiceItemPicker({
             {t("services.addService")}
           </button>
           <p className="text-xs text-secondary-500">{t("services.serviceAddHint")}</p>
+
+          {visibleSavedServices.length > 0 ? (
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-secondary-400">
+                {t("services.savedServices")}
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+                {visibleSavedServices.map((service) => (
+                  <SavedServiceTile
+                    key={service.id}
+                    service={service}
+                    count={countByServiceName[service.name.trim().toLowerCase()] || 0}
+                    onAdd={onAddSavedService}
+                    money={money}
+                    t={t}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : null}
 
           {recentServices.length > 0 ? (
             <div>

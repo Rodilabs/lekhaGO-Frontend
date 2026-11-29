@@ -64,11 +64,14 @@ import ServiceInvoiceModal from "./ServiceInvoiceModal.jsx";
 import ServiceOrderList from "./ServiceOrderList.jsx";
 import {
   computeLineTotal,
+  getCommonTaxRate,
   getLineDiscount,
+  getProductUnitPrice,
   getServiceAttachmentUrls,
   getServiceItems,
   getServiceOrderTotals,
   getVatAmount,
+  hasZeroAmount,
   isPlaceholderItem,
   makeEmptyHeader,
   makeLineKey,
@@ -603,19 +606,6 @@ export default function Services() {
       : product.primaryUnit || product.secondaryUnit || "";
   };
 
-  // Sale price for the chosen unit; secondary falls back to primary ÷ rate.
-  const getProductUnitPrice = (product, unitType = "primary") => {
-    if (!product) return 0;
-    if (unitType === "secondary") {
-      const explicit = Number(product.secondarySalePrice || 0);
-      if (explicit > 0) return explicit;
-      const rate = Number(product.conversionRate || 0);
-      const primary = Number(product.salePrice || 0);
-      return rate > 0 && primary > 0 ? Number((primary / rate).toFixed(4)) : 0;
-    }
-    return Number(product.salePrice || 0);
-  };
-
   const handleHeaderChange = (e) => {
     const { name, value } = e.target;
     setHeader((prev) => ({ ...prev, [name]: value }));
@@ -678,19 +668,25 @@ export default function Services() {
     return false;
   };
 
-  const addProductLine = (product) => {
+  // A price of 0 means none is set for that unit, so the field is left empty
+  // for the user to type one. Lines without a price cannot be saved.
+  const toPriceInput = (price) => (Number(price) > 0 ? String(price) : "");
+
+  const addProductLine = (product, unitType = "primary") => {
     if (!product?.id) return;
+    const lineUnit =
+      unitType === "secondary" && product.secondaryUnit ? "secondary" : "primary";
     cacheProducts([product]);
     const existing = items.find(
       (item) =>
         item.itemType === "part" &&
         String(item.productId) === String(product.id) &&
-        (item.unitType || "primary") === "primary",
+        (item.unitType || "primary") === lineUnit,
     );
 
     if (existing) {
       const nextQty = Number(existing.quantity || 0) + 1;
-      if (!hasStockFor(product, "primary", nextQty)) return;
+      if (!hasStockFor(product, lineUnit, nextQty)) return;
       setItems((prev) =>
         prev.map((item) =>
           item._key === existing._key
@@ -703,16 +699,17 @@ export default function Services() {
       return;
     }
 
-    if (!hasStockFor(product, "primary", 1)) return;
+    if (!hasStockFor(product, lineUnit, 1)) return;
     const line = withLineTotal({
       _key: makeLineKey(),
       itemType: "part",
       description: product.name || "",
       productId: String(product.id),
       quantity: "1",
-      unitType: "primary",
-      actualUnit: product.primaryUnit || "",
-      unitPrice: String(getProductUnitPrice(product, "primary")),
+      unitType: lineUnit,
+      actualUnit:
+        (lineUnit === "secondary" ? product.secondaryUnit : product.primaryUnit) || "",
+      unitPrice: toPriceInput(getProductUnitPrice(product, lineUnit)),
       taxRate: String(product.taxRate || 0),
       discount: "0",
     });
@@ -721,7 +718,7 @@ export default function Services() {
     flashLine(line._key);
   };
 
-  const addServiceLine = ({ description, unitPrice }) => {
+  const addServiceLine = ({ description, unitPrice, taxRate = "0" }) => {
     const line = withLineTotal({
       _key: makeLineKey(),
       itemType: "labor",
@@ -729,13 +726,39 @@ export default function Services() {
       productId: "",
       quantity: "1",
       unitType: "primary",
-      unitPrice: String(unitPrice || "0"),
-      taxRate: "0",
+      unitPrice: toPriceInput(unitPrice),
+      taxRate: String(taxRate || "0"),
       discount: "0",
     });
     setItems((prev) => [...prev, line]);
     setFormNotice({ type: "", message: "" });
     flashLine(line._key);
+  };
+
+  // Services saved in Inventory carry no stock, so they go on the bill as a
+  // service line with their saved price and VAT.
+  const addSavedServiceLine = (service) => {
+    if (!service?.name) return;
+    addServiceLine({
+      description: service.name,
+      unitPrice: service.salePrice,
+      taxRate: service.taxRate,
+    });
+  };
+
+  // One VAT rate for every line on the bill, set from the Payment step.
+  const orderTaxRate = useMemo(
+    () => getCommonTaxRate(items.filter((item) => !isPlaceholderItem(item))),
+    [items],
+  );
+
+  const applyOrderTaxRate = (value) => {
+    const rate = value === "" ? "" : String(Math.max(Number(value) || 0, 0));
+    setItems((prev) =>
+      prev.map((item) =>
+        isPlaceholderItem(item) ? item : withLineTotal({ ...item, taxRate: rate }),
+      ),
+    );
   };
 
   const updateLine = (key, patch) => {
@@ -746,8 +769,9 @@ export default function Services() {
     const next = { ...current, ...patch };
 
     if ("unitType" in patch && product) {
-      const price = getProductUnitPrice(product, patch.unitType);
-      if (price > 0) next.unitPrice = String(price);
+      // Use the price saved for the new unit; with none saved, clear the
+      // field so the old unit's price is never billed for the new unit.
+      next.unitPrice = toPriceInput(getProductUnitPrice(product, patch.unitType));
     }
 
     const growing =
@@ -1069,8 +1093,24 @@ export default function Services() {
     setDialogOpen(false);
   };
 
+  // Points the user at the first bill line still missing a price or quantity.
+  // Returns true when one was found, so the caller stops.
+  const stopAtZeroAmountLine = () => {
+    const zeroLine = chargeableItems.find(hasZeroAmount);
+    if (!zeroLine) return false;
+    const name =
+      zeroLine.description ||
+      getProductById(zeroLine.productId)?.name ||
+      t("services.productLine");
+    setMobileStep("items");
+    flashLine(zeroLine._key);
+    setFormNotice({ type: "error", message: t("services.zeroAmountLine", { name }) });
+    return true;
+  };
+
   const goToNextMobileStep = () => {
     if (!canGoForwardStep) return;
+    if (mobileStep === "items" && stopAtZeroAmountLine()) return;
     setMobileStep(formSteps[mobileStepIndex + 1]?.id);
   };
 
@@ -1153,6 +1193,7 @@ export default function Services() {
       }
       return;
     }
+    if (stopAtZeroAmountLine()) return;
     if (Number(discount || 0) < 0) {
       setFormNotice({ type: "error", message: t("services.discountInvalid") });
       return;
@@ -1767,6 +1808,9 @@ export default function Services() {
         highlightKey={highlightKey}
         addProductLine={addProductLine}
         addServiceLine={addServiceLine}
+        addSavedServiceLine={addSavedServiceLine}
+        orderTaxRate={orderTaxRate}
+        applyOrderTaxRate={applyOrderTaxRate}
         updateLine={updateLine}
         removeLine={removeLine}
         editingId={editingId}
