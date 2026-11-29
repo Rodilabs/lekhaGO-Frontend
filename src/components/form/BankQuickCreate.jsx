@@ -79,43 +79,66 @@ export default function BankQuickCreate({ idPrefix = 'bank-quick', onCreated, di
     );
   }
 
+  // Every field has the same height and a visible label, so nothing gets cut
+  // off when the payment column is narrow.
+  const fieldClass = 'input-compact block h-11 w-full min-w-0';
+  const labelClass = 'mb-1 block text-[11px] font-semibold uppercase tracking-wide text-secondary-500 dark:text-slate-400';
+
   return (
-    <div className="space-y-2 rounded-xl border border-secondary-200/80 p-2 dark:border-slate-700/60">
-      <input
-        id={`${idPrefix}-name`}
-        className="input-compact w-full min-w-0"
-        placeholder={t('banks.name')}
-        value={name}
-        onChange={(event) => setName(event.target.value)}
-        onKeyDown={handleKeyDown}
-        autoFocus
-      />
-      <div className="flex gap-2">
+    <div className="space-y-3 rounded-xl border border-secondary-200/80 bg-secondary-50/40 p-3 dark:border-slate-700/60 dark:bg-slate-900/40">
+      <div>
+        <label htmlFor={`${idPrefix}-name`} className={labelClass}>
+          {t('banks.name')}
+        </label>
         <input
-          id={`${idPrefix}-account-number`}
-          className="input-compact w-full min-w-0"
-          placeholder={t('banks.accountNumber')}
-          value={accountNumber}
-          onChange={(event) => setAccountNumber(event.target.value)}
+          id={`${idPrefix}-name`}
+          className={fieldClass}
+          placeholder={t('banks.name')}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
           onKeyDown={handleKeyDown}
-        />
-        <input
-          id={`${idPrefix}-opening-balance`}
-          className="input-compact w-32 shrink-0"
-          type="number"
-          inputMode="decimal"
-          step="0.01"
-          placeholder={t('banks.openingBalance')}
-          value={openingBalance}
-          onChange={(event) => setOpeningBalance(event.target.value)}
-          onKeyDown={handleKeyDown}
+          autoComplete="off"
+          autoFocus
         />
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap gap-3">
+        <div className="min-w-0 flex-[2_1_14rem]">
+          <label htmlFor={`${idPrefix}-account-number`} className={labelClass}>
+            {t('banks.accountNumber')}
+          </label>
+          <input
+            id={`${idPrefix}-account-number`}
+            className={fieldClass}
+            placeholder={t('banks.accountNumber')}
+            value={accountNumber}
+            onChange={(event) => setAccountNumber(event.target.value)}
+            onKeyDown={handleKeyDown}
+            autoComplete="off"
+          />
+        </div>
+        <div className="min-w-0 flex-[1_1_10rem]">
+          <label htmlFor={`${idPrefix}-opening-balance`} className={labelClass}>
+            {t('banks.openingBalance')}
+          </label>
+          <input
+            id={`${idPrefix}-opening-balance`}
+            className={`${fieldClass} text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`}
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            placeholder="0.00"
+            value={openingBalance}
+            onChange={(event) => setOpeningBalance(event.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+        </div>
+      </div>
+      {message ? <p className="text-xs text-rose-600" role="alert">{message}</p> : null}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           id={`${idPrefix}-save`}
-          className="btn-primary min-h-[32px] px-3 text-xs"
+          className="btn-primary min-h-[40px] px-4 text-sm"
           onClick={handleCreate}
           disabled={saving}
         >
@@ -123,15 +146,14 @@ export default function BankQuickCreate({ idPrefix = 'bank-quick', onCreated, di
         </button>
         <button
           type="button"
-          className="btn-ghost min-h-[32px] gap-1 px-2 text-xs"
+          className="btn-ghost min-h-[40px] gap-1 px-3 text-sm"
           onClick={close}
           disabled={saving}
         >
-          <X size={12} />
+          <X size={14} />
           {t('common.cancel')}
         </button>
       </div>
-      {message ? <p className="text-xs text-rose-600">{message}</p> : null}
     </div>
   );
 }

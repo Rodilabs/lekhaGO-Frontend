@@ -5,6 +5,7 @@ import {
   getSubscriptionStatusState,
   normalizePaymentSetupPayload,
   normalizeSubscriptionPayload,
+  toPersonalFreeSubscription,
 } from './subscription';
 
 describe('subscription helpers', () => {
@@ -253,5 +254,36 @@ describe('subscription helpers', () => {
     expect(subscription?.access?.canCancel).toBe(false);
     expect(subscription?.access?.canReactivate).toBe(false);
     expect(subscription?.cancellation?.cancelAtPeriodEnd).toBe(false);
+  });
+
+  it('keeps a personal workspace free forever even when the backend sends an ended trial', () => {
+    const expiredTrial = normalizeSubscriptionPayload({
+      currentPlan: {
+        key: 'freemium',
+        isTrial: true,
+        trial: { endsAt: '2026-01-01T00:00:00.000Z', daysRemaining: 0, hasEnded: true, status: 'expired' },
+      },
+      access: { canUseApplication: false, guard: 'subscription_expired', planKey: 'freemium' },
+    });
+
+    expect(getSubscriptionStatusState(expiredTrial).kind).toBe('expired');
+
+    const personal = toPersonalFreeSubscription(expiredTrial);
+    const state = getSubscriptionStatusState(personal);
+
+    expect(personal.isPersonalFree).toBe(true);
+    expect(state.kind).toBe('none');
+    expect(state.isTrialActive).toBe(false);
+    expect(state.isExpired).toBe(false);
+    expect(personal.access.canUseApplication).toBe(true);
+    expect(canAccessFeature(personal, 'parties')).toBe(true);
+    expect(canAccessFeature(personal, 'reports')).toBe(true);
+    expect(canAccessFeature(personal, 'ledger')).toBe(true);
+  });
+
+  it('builds a free personal plan when no subscription is loaded yet', () => {
+    const personal = toPersonalFreeSubscription(null);
+    expect(getSubscriptionStatusState(personal).kind).toBe('none');
+    expect(canAccessFeature(personal, 'dashboard')).toBe(true);
   });
 });
