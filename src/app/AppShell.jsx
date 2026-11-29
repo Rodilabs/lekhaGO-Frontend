@@ -289,7 +289,10 @@ export default function AppShell() {
                 />
               )}
             >
-              <ScopedRouteBoundary key={refreshKey}>
+              {/* Keyed on the workspace too: switching Personal ↔ Business
+                  remounts the open screen so its figures load for the new
+                  workspace straight away, without touching the filters. */}
+              <ScopedRouteBoundary key={`${businessId || 'none'}:${refreshKey}`}>
                 <Routes>
                   <Route path="/" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="dashboard"><Dashboard /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="products" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="inventory"><Navigate to="/app/inventory" replace /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
