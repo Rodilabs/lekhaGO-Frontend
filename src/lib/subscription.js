@@ -429,6 +429,56 @@ export function getPreferredBillingCycle(plan, currentPlan, pendingChange) {
     : (availableCycles[0] || '');
 }
 
+export const PERSONAL_FREE_PLAN_KEY = 'personal';
+
+/**
+ * Personal workspaces are always free: no trial, no expiry, no upgrade prompt,
+ * and every feature the personal workspace shows stays open. Whatever plan the
+ * backend attached (often a trial) is replaced with a permanent free plan.
+ */
+export function toPersonalFreeSubscription(subscription) {
+  const source = asObject(subscription);
+  const currentPlan = asObject(source.currentPlan);
+
+  return {
+    ...source,
+    isPersonalFree: true,
+    pendingChange: null,
+    currentPlan: {
+      ...currentPlan,
+      key: PERSONAL_FREE_PLAN_KEY,
+      label: 'Free',
+      isPaid: false,
+      isTrial: false,
+      trial: null,
+      hasEnded: false,
+      subscriptionStatus: 'active',
+      billingStatus: null,
+      subscriptionEndDate: null,
+      nextBillingDate: null,
+      daysUntilSubscriptionEnd: null,
+      cancelAtPeriodEnd: false,
+    },
+    cancellation: normalizeCancellation(null),
+    access: {
+      ...asObject(source.access),
+      canUseApplication: true,
+      hasActiveSubscription: true,
+      hasPendingChange: false,
+      cancelAtPeriodEnd: false,
+      canCancel: false,
+      canReactivate: false,
+      isPaidPlan: false,
+      requiresPaymentSetup: false,
+      requiresManualReview: false,
+      planKey: PERSONAL_FREE_PLAN_KEY,
+      subscriptionStatus: 'active',
+      guard: '',
+      guardDetails: null,
+    },
+  };
+}
+
 export function getSubscriptionGuard(subscriptionOrAccess) {
   const normalized = normalizeSubscriptionInput(subscriptionOrAccess);
   const access = normalized?.access || normalizeSubscriptionAccess(subscriptionOrAccess);

@@ -26,8 +26,8 @@ import {
   normalizeAccessControl,
 } from './accessControl';
 import { normalizeSessionPayload } from './session';
-import { canAccessFeature, normalizeSubscriptionPayload } from './subscription';
-import { pickWorkspaceFields } from './business/workspaces';
+import { canAccessFeature, normalizeSubscriptionPayload, toPersonalFreeSubscription } from './subscription';
+import { findWorkspace, isPersonalWorkspaceType, pickWorkspaceFields } from './business/workspaces';
 import { consumeBridgeSession, isAppHost } from './sessionBridge';
 
 const AuthContext = createContext(null);
@@ -41,7 +41,7 @@ export function AuthProvider({ children }) {
   const [businessProfile, setBusinessProfileState] = useState(() => getBusinessProfile());
   const [role, setRoleState] = useState(() => getRole());
   const [accessControl, setAccessControlState] = useState(() => normalizeAccessControl(getAccessControl()));
-  const [subscription, setSubscriptionState] = useState(() => normalizeSubscriptionPayload(getSubscription()));
+  const [rawSubscription, setSubscriptionState] = useState(() => normalizeSubscriptionPayload(getSubscription()));
   const [workspaces, setWorkspacesState] = useState([]);
   const [canCreateWorkspace, setCanCreateWorkspaceState] = useState(false);
   const [canCreateBusiness, setCanCreateBusinessState] = useState(false);
@@ -144,7 +144,7 @@ export function AuthProvider({ children }) {
       business: overrides.business ?? business,
       businessProfile: overrides.businessProfile ?? businessProfile,
       accessControl: overrides.accessControl ?? accessControl,
-      subscription: overrides.subscription ?? subscription,
+      subscription: overrides.subscription ?? rawSubscription,
     });
 
     if ((overrides.businessId ?? businessId) !== snapshot.businessId) {
@@ -156,7 +156,7 @@ export function AuthProvider({ children }) {
       ...pickWorkspaceFields(payload),
       token: overrides.token ?? token,
     });
-  }, [accessControl, applySessionSnapshot, token, user, role, businessId, business, businessProfile, subscription]);
+  }, [accessControl, applySessionSnapshot, token, user, role, businessId, business, businessProfile, rawSubscription]);
 
   const setSession = useCallback((nextToken, nextUser, nextBusinessId, nextRole, nextSubscription = null, nextBusiness = null, nextBusinessProfile = null, nextAccessControl = null, workspaceSource = null) => {
     clearApiCache();
@@ -318,6 +318,19 @@ export function AuthProvider({ children }) {
     setSubscription(normalized);
   }, [businessId, business]);
 
+  // Personal workspaces are always free. The workspace list knows the type of
+  // the selected workspace right away, so this flips the moment the user
+  // switches, before the profile of the new workspace has loaded.
+  const activeWorkspace = findWorkspace(workspaces, businessId);
+  const isPersonalWorkspace = activeWorkspace
+    ? activeWorkspace.isPersonal
+    : isPersonalWorkspaceType(businessProfile?.type) || isPersonalWorkspaceType(business?.type);
+
+  const subscription = useMemo(
+    () => (isPersonalWorkspace ? toPersonalFreeSubscription(rawSubscription) : rawSubscription),
+    [isPersonalWorkspace, rawSubscription]
+  );
+
   const shouldBypassBusinessMissingGuard = role === 'owner' && subscription?.access?.guard === 'business_missing';
 
   const hasSubscriptionFeatureAccess = useCallback(
@@ -421,6 +434,7 @@ export function AuthProvider({ children }) {
       accessControl,
       subscription,
       subscriptionAccess,
+      isPersonalWorkspace,
       workspaces,
       canCreateWorkspace,
       canCreateBusiness,
@@ -457,6 +471,7 @@ export function AuthProvider({ children }) {
       accessControl,
       subscription,
       subscriptionAccess,
+      isPersonalWorkspace,
       workspaces,
       canCreateWorkspace,
       canCreateBusiness,
