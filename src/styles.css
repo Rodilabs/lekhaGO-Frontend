@@ -35,6 +35,10 @@
   --color-primary-hex: #9b6835;
 }
 
+/* The page itself is the only thing that scrolls up and down, like a phone
+   app. Sideways overflow is clipped rather than hidden: `hidden` turns each
+   box into a scroll area of its own, and on phones a swipe could stop in one
+   of those empty boxes instead of moving the page. */
 html,
 body,
 #root {
@@ -42,11 +46,13 @@ body,
   max-width: 100%;
   min-height: 100%;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 html {
   background-color: rgb(var(--color-mist));
   -webkit-text-size-adjust: 100%;
+  overscroll-behavior-x: none;
 }
 
 body {
@@ -55,8 +61,14 @@ body {
   font-variant-numeric: tabular-nums;
   @apply bg-mist text-ink;
   min-height: 100dvh;
-  overscroll-behavior-x: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Older phones without `clip` fall back to `hidden`. */
+@supports not (overflow: clip) {
+  .overflow-x-clip {
+    overflow-x: hidden;
+  }
 }
 
 .glass {
@@ -461,8 +473,8 @@ body.sheet-open .sheet-panel {
 /* Feel like an app once installed: no rubber-band page bounce or
    accidental text selection on taps, and no grey tap flash. */
 @media (display-mode: standalone) {
-  html,
-  body {
+  /* Only the page itself: on body it could stop a swipe from reaching it. */
+  html {
     overscroll-behavior-y: none;
   }
 
