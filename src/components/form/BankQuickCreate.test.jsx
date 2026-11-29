@@ -40,7 +40,7 @@ describe('adding a bank from the payment fields', () => {
     await user.click(screen.getByRole('button', { name: 'banks.addBank' }));
     await user.type(screen.getByPlaceholderText('banks.name'), 'NIC Asia');
     await user.type(screen.getByPlaceholderText('banks.accountNumber'), '0012');
-    await user.type(screen.getByPlaceholderText('banks.openingBalance'), '500{Enter}');
+    await user.type(screen.getByLabelText('banks.openingBalance'), '500{Enter}');
 
     expect(api.createBank).toHaveBeenCalledWith({
       name: 'NIC Asia',
