@@ -3,11 +3,23 @@ import { useRegisterSW } from 'virtual:pwa-register/react';
 import { Download, X } from 'lucide-react';
 import { useI18n } from '@/lib/i18n.jsx';
 import { useSnackbar } from '@/lib/snackbar.jsx';
-import { isStandaloneMode } from '@/lib/pwa.js';
+import {
+  consumeJustUpdated,
+  CURRENT_BUILD_ID,
+  fetchDeployedBuildId,
+  isNewDeployment,
+  isStandaloneMode,
+  markJustUpdated,
+} from '@/lib/pwa.js';
 
 const UPDATE_SNACKBAR_ID = 'pwa-update';
+const UPDATED_SNACKBAR_ID = 'pwa-updated';
 const OFFLINE_SNACKBAR_ID = 'pwa-offline';
-const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+// version.json is a few bytes, so it can be checked often.
+const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+// How long to wait for the new service worker to download before offering a
+// plain reload instead.
+const WORKER_DOWNLOAD_GRACE_MS = 60 * 1000;
 // An update found this soon after launch is applied straight away: nothing has
 // been typed yet, so a reload costs the user nothing.
 const SILENT_UPDATE_WINDOW_MS = 8000;
@@ -19,6 +31,9 @@ export default function PwaLifecycle() {
   const registrationRef = useRef(null);
   const [installPromptEvent, setInstallPromptEvent] = useState(null);
   const [dismissedInstall, setDismissedInstall] = useState(false);
+  // A newer build is live on the server (seen through /version.json).
+  const [deploymentFound, setDeploymentFound] = useState(false);
+  const [workerTimedOut, setWorkerTimedOut] = useState(false);
 
   const {
     needRefresh: [needRefresh, setNeedRefresh],
@@ -34,24 +49,55 @@ export default function PwaLifecycle() {
 
   const applyUpdate = useCallback(() => {
     setNeedRefresh(false);
+    markJustUpdated();
+    const registration = registrationRef.current;
+    if (!registration?.waiting) {
+      // No new worker is waiting (browser without service workers, or it is
+      // still downloading): a normal reload fetches the new files.
+      window.location.reload();
+      return;
+    }
     // updateServiceWorker posts SKIP_WAITING and reloads once the new worker
     // takes control. The timeout covers browsers that never fire that event.
     updateServiceWorker(true).catch(() => null);
     window.setTimeout(() => window.location.reload(), 3000);
   }, [setNeedRefresh, updateServiceWorker]);
 
-  // Ask the server for a new version when the app comes back to the
-  // foreground, when the network returns, and every 15 minutes while open.
+  // Confirm the update after the reload that installed it.
   useEffect(() => {
-    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+    if (!consumeJustUpdated()) return;
+    showSnackbar({
+      id: UPDATED_SNACKBAR_ID,
+      tone: 'success',
+      title: t('pwa.updatedTitle'),
+      description: t('pwa.updatedDescription'),
+      duration: 5000,
+    });
+    // Run once on start.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    const checkForUpdate = () => {
+  // Ask the server for a new version when the app comes back to the
+  // foreground, when the network returns, and every 5 minutes while open.
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+
+    const checkForUpdate = async () => {
       if (!navigator.onLine) return;
       const registration = registrationRef.current;
       if (registration && !registration.installing) {
         registration.update().catch(() => null);
       }
+      if (!import.meta.env.PROD) return;
+      const deployedBuildId = await fetchDeployedBuildId();
+      if (isNewDeployment(CURRENT_BUILD_ID, deployedBuildId)) {
+        setDeploymentFound(true);
+        // Start downloading the new files now, so Reload is quick.
+        registrationRef.current?.update().catch(() => null);
+      }
     };
+
+    const firstCheck = window.setTimeout(checkForUpdate, 3000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') checkForUpdate();
@@ -62,19 +108,51 @@ export default function PwaLifecycle() {
     window.addEventListener('online', checkForUpdate);
 
     return () => {
+      window.clearTimeout(firstCheck);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', checkForUpdate);
     };
   }, []);
 
+  // Pages run by a service worker get the old files on a plain reload, so
+  // they wait for the new worker to download. If it never arrives, Reload
+  // removes the worker so the next load comes fresh from the server.
   useEffect(() => {
-    if (!needRefresh) {
+    if (!deploymentFound || needRefresh) return undefined;
+    const controlled = typeof navigator !== 'undefined' && Boolean(navigator.serviceWorker?.controller);
+    if (!controlled) {
+      setWorkerTimedOut(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => setWorkerTimedOut(true), WORKER_DOWNLOAD_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, [deploymentFound, needRefresh]);
+
+  const reloadFresh = useCallback(() => {
+    markJustUpdated();
+    const registration = registrationRef.current;
+    if (registration?.waiting) {
+      applyUpdate();
+      return;
+    }
+    const unregister = navigator.serviceWorker?.controller && registration
+      ? registration.unregister().catch(() => null)
+      : Promise.resolve();
+    unregister.finally(() => window.location.reload());
+  }, [applyUpdate]);
+
+  const updateReady = needRefresh || (deploymentFound && workerTimedOut);
+
+  useEffect(() => {
+    if (!updateReady) {
       dismissSnackbar(UPDATE_SNACKBAR_ID);
       return;
     }
 
-    if (Date.now() - bootedAtRef.current < SILENT_UPDATE_WINDOW_MS) {
+    // Only a downloaded worker is applied silently; a plain reload could
+    // bring back the same old files and loop.
+    if (needRefresh && Date.now() - bootedAtRef.current < SILENT_UPDATE_WINDOW_MS) {
       applyUpdate();
       return;
     }
@@ -85,9 +163,9 @@ export default function PwaLifecycle() {
       title: t('pwa.updateTitle'),
       description: t('pwa.updateDescription'),
       duration: 0,
-      action: { label: t('pwa.reload'), onClick: applyUpdate },
+      action: { label: t('pwa.updateNow'), onClick: needRefresh ? applyUpdate : reloadFresh },
     });
-  }, [applyUpdate, dismissSnackbar, needRefresh, showSnackbar, t]);
+  }, [applyUpdate, dismissSnackbar, needRefresh, reloadFresh, showSnackbar, t, updateReady]);
 
   useEffect(() => {
     const handleOffline = () => {

@@ -7,6 +7,8 @@
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
+/version.json
+  Cache-Control: no-cache, no-store, must-revalidate
 
 # Built files carry a content hash in their name.
 /assets/*

@@ -7,18 +7,48 @@ const TRIGGER_DISTANCE = 72;
 const MAX_PULL = 120;
 const MIN_SPIN_MS = 600;
 
+// Finger travel before we decide whether a touch is a pull or a scroll.
+const DECIDE_DISTANCE = 10;
+
+function pageScrollTop() {
+  return window.scrollY || document.scrollingElement?.scrollTop || 0;
+}
+
+function isAtTop(scroller) {
+  return pageScrollTop() <= 0 && (!scroller || scroller.scrollTop <= 0);
+}
+
+/** The nearest box that scrolls up and down, or null when the page itself scrolls. */
+function findScroller(target) {
+  let node = target instanceof Element ? target : null;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = window.getComputedStyle(node);
+    if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight + 1) return node;
+    node = node.parentElement;
+  }
+  return null;
+}
+
 function canStartPull(target) {
-  if (window.scrollY > 0) return false;
   if (document.body.classList.contains('sheet-open')) return false;
   let node = target instanceof Element ? target : null;
   while (node && node !== document.body) {
-    if (node.closest?.('[role="dialog"], [data-no-pull-refresh]')) return false;
-    const style = window.getComputedStyle(node);
-    if (style.position === 'fixed') return false;
-    if (/(auto|scroll)/.test(style.overflowY) && node.scrollTop > 0) return false;
+    if (node.closest?.('[role="dialog"], [aria-modal="true"], [data-no-pull-refresh]')) return false;
+    if (window.getComputedStyle(node).position === 'fixed') return false;
     node = node.parentElement;
   }
-  return true;
+  return isAtTop(findScroller(target));
+}
+
+/**
+ * Decide what a touch is doing from how far the finger has moved: 'wait'
+ * until it has moved far enough, then 'pull' for a mostly downward drag or
+ * 'scroll' for anything else.
+ */
+export function classifyPullGesture(dx, dy) {
+  const absX = Math.abs(dx);
+  if (Math.abs(dy) < DECIDE_DISTANCE && absX < DECIDE_DISTANCE) return 'wait';
+  return dy > 0 && dy > absX * 1.5 ? 'pull' : 'scroll';
 }
 
 /**
@@ -48,25 +78,40 @@ export default function PullToRefresh({ onRefresh }) {
       setDistance(value);
     };
 
+    // Every listener is passive and never cancels the touch, so the page
+    // always scrolls. Cancelling the first move used to freeze scrolling in
+    // the installed app whenever a finger wobbled downward at the top.
     const handleStart = (event) => {
-      if (refreshingRef.current || event.touches.length !== 1) return;
+      if (refreshingRef.current || event.touches.length !== 1) {
+        startRef.current = null;
+        return;
+      }
       startRef.current = canStartPull(event.target)
-        ? { x: event.touches[0].clientX, y: event.touches[0].clientY }
+        ? {
+          x: event.touches[0].clientX,
+          y: event.touches[0].clientY,
+          scroller: findScroller(event.target),
+          mode: 'wait',
+        }
         : null;
     };
 
     const handleMove = (event) => {
-      if (!startRef.current) return;
-      const dy = event.touches[0].clientY - startRef.current.y;
-      const dx = Math.abs(event.touches[0].clientX - startRef.current.x);
-      if (dy <= 0 || dx > dy || window.scrollY > 0) {
+      const start = startRef.current;
+      if (!start) return;
+      const dy = event.touches[0].clientY - start.y;
+      const dx = event.touches[0].clientX - start.x;
+      if (start.mode === 'wait') {
+        start.mode = classifyPullGesture(dx, dy);
+        if (start.mode === 'wait') return;
+      }
+      if (start.mode !== 'pull' || dy <= 0 || !isAtTop(start.scroller)) {
+        startRef.current = null;
         if (distanceRef.current) setPull(0);
-        if (dy < 0 || dx > dy) startRef.current = null;
         return;
       }
       // Resistance: the further you pull, the slower it follows.
-      setPull(Math.min(MAX_PULL, dy * 0.5));
-      if (event.cancelable) event.preventDefault();
+      setPull(Math.min(MAX_PULL, (dy - DECIDE_DISTANCE) * 0.5));
     };
 
     const handleEnd = async () => {
@@ -93,9 +138,9 @@ export default function PullToRefresh({ onRefresh }) {
     };
 
     document.addEventListener('touchstart', handleStart, { passive: true });
-    document.addEventListener('touchmove', handleMove, { passive: false });
-    document.addEventListener('touchend', handleEnd);
-    document.addEventListener('touchcancel', handleEnd);
+    document.addEventListener('touchmove', handleMove, { passive: true });
+    document.addEventListener('touchend', handleEnd, { passive: true });
+    document.addEventListener('touchcancel', handleEnd, { passive: true });
     return () => {
       document.removeEventListener('touchstart', handleStart);
       document.removeEventListener('touchmove', handleMove);

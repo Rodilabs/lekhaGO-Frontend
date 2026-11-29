@@ -30,7 +30,9 @@ import {
 export default function ServiceOrderFormDialog({
   addProductLine,
   addServiceLine,
+  addSavedServiceLine,
   amountReceived,
+  applyOrderTaxRate,
   applyQuickReceivedAmount,
   businessProfile,
   canGoBackStep,
@@ -68,6 +70,7 @@ export default function ServiceOrderFormDialog({
   mobileStepIndex,
   money,
   newPartyPhone,
+  orderTaxRate,
   partyDropdownOpen,
   partyDropdownRef,
   partyDropdownStyle,
@@ -726,6 +729,7 @@ export default function ServiceOrderFormDialog({
                             skipStockCheck={Boolean(editingId)}
                             onAddProduct={addProductLine}
                             onAddService={addServiceLine}
+                            onAddSavedService={addSavedServiceLine}
                           />
                         </FormSectionCard>
 
@@ -764,7 +768,7 @@ export default function ServiceOrderFormDialog({
                               </div>
                               <div className="rounded-2xl bg-white/80 px-4 py-3 dark:bg-slate-950/50">
                                 <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary-400">
-                                  Service Total
+                                  {t("services.serviceTotal")}
                                 </p>
                                 <p className="mt-1 text-lg font-semibold text-ink">
                                   {money(totals.laborTotal)}
@@ -772,7 +776,7 @@ export default function ServiceOrderFormDialog({
                               </div>
                               <div className="rounded-2xl bg-white/80 px-4 py-3 dark:bg-slate-950/50">
                                 <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-secondary-400">
-                                  Product Total
+                                  {t("services.productTotal")}
                                 </p>
                                 <p className="mt-1 text-lg font-semibold text-ink">
                                   {money(totals.partsTotal)}
@@ -826,21 +830,63 @@ export default function ServiceOrderFormDialog({
                           </div>
 
                           <div className="space-y-4">
-                            <div>
-                              <label className="label">
-                                {t("services.discount")}
-                              </label>
-                              <input
-                                className="input mt-1"
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                max={(
-                                  totals.subTotal + totals.taxTotal
-                                ).toFixed(2)}
-                                value={discount}
-                                onChange={(e) => setDiscount(e.target.value)}
-                              />
+                            <div className="grid grid-cols-2 gap-3">
+                              <div className="min-w-0">
+                                <label className="label" htmlFor="service-order-discount">
+                                  {t("services.discountRs")}
+                                </label>
+                                <input
+                                  id="service-order-discount"
+                                  className="input mt-1"
+                                  type="number"
+                                  inputMode="decimal"
+                                  step="0.01"
+                                  min="0"
+                                  max={(
+                                    totals.subTotal + totals.taxTotal
+                                  ).toFixed(2)}
+                                  value={discount}
+                                  onChange={(e) => setDiscount(e.target.value)}
+                                  onFocus={(e) => e.target.select()}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <label className="label" htmlFor="service-order-vat">
+                                  {t("services.orderVat")}
+                                </label>
+                                <div className="relative mt-1">
+                                  <input
+                                    id="service-order-vat"
+                                    className="input pr-8"
+                                    type="number"
+                                    inputMode="decimal"
+                                    step="0.01"
+                                    min="0"
+                                    max="100"
+                                    placeholder={
+                                      orderTaxRate === null && visibleItems.length > 0
+                                        ? t("services.orderVatMixed")
+                                        : "0"
+                                    }
+                                    value={orderTaxRate ?? ""}
+                                    disabled={visibleItems.length === 0}
+                                    aria-describedby="service-order-vat-hint"
+                                    onChange={(e) => applyOrderTaxRate(e.target.value)}
+                                    onFocus={(e) => e.target.select()}
+                                  />
+                                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-secondary-400">
+                                    %
+                                  </span>
+                                </div>
+                              </div>
+                              <p
+                                id="service-order-vat-hint"
+                                className="col-span-2 -mt-1 text-xs text-secondary-500"
+                              >
+                                {orderTaxRate === null && visibleItems.length > 0
+                                  ? t("services.orderVatMixedHint")
+                                  : t("services.orderVatHint")}
+                              </p>
                             </div>
 
                             <div>

@@ -8,13 +8,34 @@ import { fileURLToPath } from "node:url";
 const srcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "src");
 
 const appVersion = `${process.env.npm_package_version || "1.0.0"}·${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+// Different for every build, so open apps can tell a new deployment is live.
+const buildId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+// Writes /version.json next to the app. Open tabs and installed apps fetch it
+// to find out a newer build has been deployed.
+function versionFilePlugin() {
+  return {
+    name: "app-version-file",
+    apply: "build",
+    generateBundle() {
+      if (this.environment && this.environment.name !== "client") return;
+      this.emitFile({
+        type: "asset",
+        fileName: "version.json",
+        source: JSON.stringify({ buildId, version: appVersion }),
+      });
+    },
+  };
+}
 
 export default defineConfig(({ mode }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(appVersion),
+    __APP_BUILD_ID__: JSON.stringify(buildId),
   },
   plugins: [
     react(),
+    versionFilePlugin(),
     VitePWA({
       // The app registers the worker itself (PwaLifecycle) and asks the user
       // before switching to a new version, so open screens never lose the
