@@ -41,9 +41,10 @@ import {
   toProductLookupOption,
 } from '../../lib/lookups.js';
 import {
+  findOverStockedLines,
+  getRemainingUnitQuantity,
   getStockAvailabilityMessage,
   isAllStockExpired,
-  toAvailableUnitQuantity,
 } from '../../lib/inventory/stockAvailability.js';
 
 const emptyItem = {
@@ -474,15 +475,16 @@ export default function Sales() {
     }
 
     const product = getProductById(itemDraft.productId);
+    const draftUnit = itemDraft.unitType || 'primary';
     const requestedQty = Number(itemDraft.quantity || 0);
-    const available = toAvailableUnitQuantity(product, itemDraft.unitType || 'primary', product);
-    const otherQty = items.reduce((sum, item, index) => {
-      if (editingItemIdx !== null && index === editingItemIdx) return sum;
-      if (String(item.productId) !== String(itemDraft.productId)) return sum;
-      if ((item.unitType || 'primary') !== (itemDraft.unitType || 'primary')) return sum;
-      return sum + Number(item.quantity || 0);
-    }, 0);
-    if (requestedQty + otherQty > available) {
+    // The same product can be on the bill more than once (e.g. 1 Box and
+    // 3 Pieces). Stock is checked over all of its lines, in primary units.
+    const remaining = getRemainingUnitQuantity(product, items, {
+      unitType: draftUnit,
+      skip: (_, index) => editingItemIdx !== null && index === editingItemIdx,
+      fallback: product,
+    });
+    if (requestedQty > remaining + 1e-6) {
       setStatus({
         type: 'error',
         message: isAllStockExpired(product)
@@ -497,8 +499,28 @@ export default function Sales() {
       lineTotal: (Number(itemDraft.quantity || 0) * Number(itemDraft.unitPrice || 0)).toFixed(2),
     };
 
+    // Adding the same product in the same unit at the same price again just
+    // raises that line's quantity; a different unit or price gets its own line.
+    const sameLineIndex = editingItemIdx === null
+      ? items.findIndex((item) => (
+        String(item.productId) === String(draft.productId)
+        && (item.unitType || 'primary') === draftUnit
+        && Number(item.unitPrice || 0) === Number(draft.unitPrice || 0)
+      ))
+      : -1;
+
     if (editingItemIdx !== null) {
       setItems((prev) => prev.map((item, index) => (index === editingItemIdx ? draft : item)));
+    } else if (sameLineIndex >= 0) {
+      setItems((prev) => prev.map((item, index) => {
+        if (index !== sameLineIndex) return item;
+        const quantity = Number(item.quantity || 0) + requestedQty;
+        return {
+          ...item,
+          quantity: String(quantity),
+          lineTotal: (quantity * Number(item.unitPrice || 0)).toFixed(2),
+        };
+      }));
     } else {
       setItems((prev) => [...prev, draft]);
     }
@@ -745,11 +767,7 @@ export default function Sales() {
     });
     if (invalidConversion) { setStatus({ type: 'error', message: t('errors.conversionRequired') }); return; }
     if (formMode !== 'edit') {
-      const expiredOrShortItem = items.find((item) => {
-        const product = getProductById(item.productId);
-        const available = toAvailableUnitQuantity(product, item.unitType || 'primary', product);
-        return Number(item.quantity || 0) > available;
-      });
+      const expiredOrShortItem = findOverStockedLines(items, getProductById)[0];
       if (expiredOrShortItem) {
         const product = getProductById(expiredOrShortItem.productId);
         setStatus({
