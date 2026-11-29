@@ -10,7 +10,7 @@ const toneStyles = {
   info: { container: baseContainer, icon: 'text-sky-600 dark:text-sky-300', Icon: Info },
   success: { container: baseContainer, icon: 'text-emerald-600 dark:text-emerald-300', Icon: CheckCircle2 },
   error: { container: baseContainer, icon: 'text-rose-600 dark:text-rose-300', Icon: AlertCircle },
-  update: { container: baseContainer, icon: 'text-primary-600 dark:text-primary-300', Icon: RefreshCw },
+  update: { container: baseContainer, icon: 'text-primary-600 dark:text-primary-300', badge: 'bg-primary-50 dark:bg-primary-900/40', Icon: RefreshCw },
   offline: { container: baseContainer, icon: 'text-amber-600 dark:text-amber-300', Icon: WifiOff },
 };
 
@@ -93,7 +93,7 @@ export function SnackbarProvider({ children }) {
     <SnackbarContext.Provider value={value}>
       {children}
       <div
-        className="snackbar-region pointer-events-none fixed inset-x-3 z-[100] flex flex-col items-stretch gap-2 md:inset-x-auto md:right-4 md:top-4 md:w-full md:max-w-sm md:items-end"
+        className="snackbar-region pointer-events-none fixed inset-x-3 z-[1100] flex flex-col items-stretch gap-2 md:inset-x-auto md:right-4 md:top-4 md:w-full md:max-w-sm md:items-end"
         aria-live="polite"
       >
         {snackbars.map((snackbar) => {
@@ -106,7 +106,13 @@ export function SnackbarProvider({ children }) {
               className={`snackbar-enter pointer-events-auto flex w-full items-center gap-3 rounded-2xl border px-4 py-3 shadow-lg backdrop-blur ${styles.container}`}
               role={snackbar.tone === 'error' ? 'alert' : 'status'}
             >
-              <Icon className={`h-5 w-5 shrink-0 ${styles.icon}`} aria-hidden="true" />
+              {styles.badge ? (
+                <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${styles.badge}`}>
+                  <Icon className={`h-[18px] w-[18px] ${styles.icon}`} aria-hidden="true" />
+                </span>
+              ) : (
+                <Icon className={`h-5 w-5 shrink-0 ${styles.icon}`} aria-hidden="true" />
+              )}
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold leading-5">{snackbar.title}</p>
                 {snackbar.description ? (

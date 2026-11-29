@@ -32,3 +32,56 @@ export async function checkForAppUpdate() {
     return 'none';
   }
 }
+
+/** Build id of the code running in this tab, set at build time. */
+export const CURRENT_BUILD_ID = typeof __APP_BUILD_ID__ === 'string' ? __APP_BUILD_ID__ : '';
+
+export const VERSION_FILE_URL = '/version.json';
+
+/** Set just before a reload that installs a new version, read once after it. */
+export const JUST_UPDATED_KEY = 'mms:just-updated';
+
+/**
+ * Build id of the version now live on the server, or null when it cannot be
+ * read (offline, dev server, old deployment without the file).
+ */
+export async function fetchDeployedBuildId(fetchImpl = globalThis.fetch) {
+  if (typeof fetchImpl !== 'function') return null;
+  try {
+    const response = await fetchImpl(`${VERSION_FILE_URL}?t=${Date.now()}`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!response?.ok) return null;
+    const data = await response.json();
+    return typeof data?.buildId === 'string' && data.buildId ? data.buildId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the server holds a build other than the one running here. */
+export function isNewDeployment(currentBuildId, deployedBuildId) {
+  return Boolean(currentBuildId && deployedBuildId && currentBuildId !== deployedBuildId);
+}
+
+export function markJustUpdated() {
+  try {
+    window.sessionStorage.setItem(JUST_UPDATED_KEY, String(Date.now()));
+  } catch {
+    // Private mode can block storage; the notice is only a courtesy.
+  }
+}
+
+/** True once after a reload that installed a new version. */
+export function consumeJustUpdated() {
+  try {
+    const value = window.sessionStorage.getItem(JUST_UPDATED_KEY);
+    if (!value) return false;
+    window.sessionStorage.removeItem(JUST_UPDATED_KEY);
+    // Ignore a flag left behind by a reload that never happened.
+    return Date.now() - Number(value) < 60 * 1000;
+  } catch {
+    return false;
+  }
+}
