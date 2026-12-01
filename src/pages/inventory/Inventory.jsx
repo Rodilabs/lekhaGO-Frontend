@@ -32,6 +32,7 @@ import {
   Trash2,
   Eye,
   Layers,
+  Barcode,
 } from "lucide-react";
 import ImageCropperModal from "../../components/form/ImageCropperModal.jsx";
 import StatsCard, { STATS_GRID_CLASS } from "../../components/ui/StatsCard.jsx";
@@ -41,6 +42,7 @@ import FlexibleDateInput from "../../components/form/FlexibleDateInput.jsx";
 import DateDisplay from "../../components/form/DateDisplay.jsx";
 import ProductDetailDialog from "../../components/inventory/ProductDetailDialog.jsx";
 import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
+import BarcodeLabelsDialog from "../../components/inventory/BarcodeLabelsDialog.jsx";
 import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
 import { findProductByBarcode } from "../../lib/inventory/barcode.js";
 import RecipeEditor from "../../components/inventory/RecipeEditor.jsx";
@@ -558,6 +560,10 @@ export default function Inventory() {
   const [restockSaving, setRestockSaving] = useState(false);
   const [editBatches, setEditBatches] = useState([]);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  // Print barcode labels: open, and which items start ticked.
+  const [labelDialog, setLabelDialog] = useState({ open: false, productIds: [] });
+  const openLabelDialog = (productIds = []) =>
+    setLabelDialog({ open: true, productIds: productIds.map(String) });
   const [detailProductId, setDetailProductId] = useState("");
   const [detailProductHint, setDetailProductHint] = useState(null);
   const [detailInitialTab, setDetailInitialTab] = useState("overview");
@@ -1392,6 +1398,14 @@ export default function Inventory() {
         subtitle={inventorySubtitle}
         action={
           <div className="flex flex-wrap gap-2">
+            <button
+              id="inventory-print-barcodes"
+              className="btn-secondary w-full gap-2 sm:w-auto"
+              type="button"
+              onClick={() => openLabelDialog()}
+            >
+              <Barcode size={16} /> {t("barcode.labels.button")}
+            </button>
             {/*<button className="btn-secondary w-full sm:w-auto" type="button">*/}
             {/*  <Upload size={16} /> {t('inventory.importItems')}*/}
             {/*</button>*/}
@@ -1743,6 +1757,11 @@ export default function Inventory() {
                         icon: Layers,
                         onClick: () => openDetailDialog(item.id, "lots"),
                       },
+                      {
+                        label: t("barcode.labels.rowAction"),
+                        icon: Barcode,
+                        onClick: () => openLabelDialog([item.id]),
+                      },
                       ...(canManageInventory
                         ? [
                             {
@@ -1912,6 +1931,11 @@ export default function Inventory() {
                               label: t("inventory.detail.lots") || "Stock lots",
                               icon: Layers,
                               onClick: () => openDetailDialog(item.id, "lots"),
+                            },
+                            {
+                              label: t("barcode.labels.rowAction"),
+                              icon: Barcode,
+                              onClick: () => openLabelDialog([item.id]),
                             },
                             {
                               label: t("inventory.detail.history") || "History",
@@ -2773,6 +2797,12 @@ export default function Inventory() {
           </div>
         </form>
       </Dialog>
+
+      <BarcodeLabelsDialog
+        isOpen={labelDialog.open}
+        onClose={() => setLabelDialog({ open: false, productIds: [] })}
+        initialProductIds={labelDialog.productIds}
+      />
 
       <ProductDetailDialog
         isOpen={isDetailOpen}
