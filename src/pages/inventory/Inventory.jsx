@@ -32,6 +32,7 @@ import {
   Trash2,
   Eye,
   Layers,
+  Barcode,
 } from "lucide-react";
 import ImageCropperModal from "../../components/form/ImageCropperModal.jsx";
 import StatsCard, { STATS_GRID_CLASS } from "../../components/ui/StatsCard.jsx";
@@ -40,6 +41,10 @@ import ActionMenu from "../../components/ui/ActionMenu.jsx";
 import FlexibleDateInput from "../../components/form/FlexibleDateInput.jsx";
 import DateDisplay from "../../components/form/DateDisplay.jsx";
 import ProductDetailDialog from "../../components/inventory/ProductDetailDialog.jsx";
+import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
+import BarcodeLabelsDialog from "../../components/inventory/BarcodeLabelsDialog.jsx";
+import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
+import { findProductByBarcode } from "../../lib/inventory/barcode.js";
 import RecipeEditor from "../../components/inventory/RecipeEditor.jsx";
 import { formatDateBoth } from "../../lib/dates/nepaliDate.js";
 import { hasRestaurantAddon } from "../../lib/business/hospitality.js";
@@ -555,6 +560,10 @@ export default function Inventory() {
   const [restockSaving, setRestockSaving] = useState(false);
   const [editBatches, setEditBatches] = useState([]);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+  // Print barcode labels: open, and which items start ticked.
+  const [labelDialog, setLabelDialog] = useState({ open: false, productIds: [] });
+  const openLabelDialog = (productIds = []) =>
+    setLabelDialog({ open: true, productIds: productIds.map(String) });
   const [detailProductId, setDetailProductId] = useState("");
   const [detailProductHint, setDetailProductHint] = useState(null);
   const [detailInitialTab, setDetailInitialTab] = useState("overview");
@@ -973,7 +982,8 @@ export default function Inventory() {
     }));
   };
 
-  const openCreateDialog = () => {
+  // `presetCode` is the scanned barcode when an unknown item was scanned.
+  const openCreateDialog = (presetCode) => {
     if (!canManageInventory) return;
     // Generate a unique item code (SKU)
     // We check existing products to find the highest numeric suffix if they follow a pattern like ITEM-001
@@ -1003,7 +1013,10 @@ export default function Inventory() {
     setEditingId(null);
     setForm({
       ...makeEmptyItem(),
-      itemCode: generateItemCode(),
+      itemCode:
+        typeof presetCode === "string" && presetCode
+          ? presetCode
+          : generateItemCode(),
       itemType: itemTypeOptions[0]?.value || "goods",
     });
     setIsOpen(true);
@@ -1078,6 +1091,75 @@ export default function Inventory() {
     setRestockBatchNumber("");
     setRestockAction("add");
   };
+
+  // ── Barcode scanning ──────────────────────────────────────────────
+  const findProductForCode = async (code) => {
+    const local = findProductByBarcode(products, code);
+    if (local) return local;
+    const result = await api.scanProduct(code);
+    return result?.product || null;
+  };
+
+  // From the list: open the scanned item, or offer to create it.
+  const findScannedItem = async (code) => {
+    const product = await findProductForCode(code);
+    if (product?.id) {
+      window.setTimeout(() => openDetailDialog(product.id), 0);
+      return { tone: "success", title: product.name, detail: t("barcode.itemFound"), close: true };
+    }
+    if (canManageInventory) {
+      window.setTimeout(() => openCreateDialog(code), 0);
+      return {
+        tone: "warning",
+        title: t("barcode.notFound"),
+        detail: t("barcode.notFoundCreateHint", { code }),
+        close: true,
+      };
+    }
+    return { tone: "error", title: t("barcode.notFound"), detail: code };
+  };
+
+  // In the item form: put the scanned code in the item code field, unless
+  // another item already uses it.
+  const fillScannedItemCode = async (code) => {
+    const owner = await findProductForCode(code).catch(() => null);
+    if (owner?.id && String(owner.id) !== String(editingId || "")) {
+      return {
+        tone: "warning",
+        title: t("barcode.codeTakenBy", { name: owner.name }),
+        detail: code,
+      };
+    }
+    setForm((previous) => ({ ...previous, itemCode: code }));
+    return { tone: "success", title: code, detail: t("barcode.codeFilled") };
+  };
+
+  useBarcodeScanner(
+    async (code) => {
+      try {
+        const outcome = isOpen
+          ? await fillScannedItemCode(code)
+          : await findScannedItem(code);
+        if (isOpen) {
+          // The scanner may have typed into the field already; keep only the code.
+          if (outcome.tone === "success") return;
+          setForm((previous) =>
+            previous.itemCode.endsWith(code)
+              ? { ...previous, itemCode: previous.itemCode.slice(0, -code.length) }
+              : previous,
+          );
+        } else {
+          setQuery("");
+        }
+        if (outcome.tone !== "success") {
+          setStatus({ type: "error", message: `${outcome.title} · ${outcome.detail}` });
+        }
+      } catch (error) {
+        setStatus({ type: "error", message: error?.message || t("barcode.lookupFailed") });
+      }
+    },
+    { enabled: !isDetailOpen },
+  );
 
   const openDetailDialog = (itemId, tab = "overview") => {
     const product = products.find(
@@ -1316,6 +1398,14 @@ export default function Inventory() {
         subtitle={inventorySubtitle}
         action={
           <div className="flex flex-wrap gap-2">
+            <button
+              id="inventory-print-barcodes"
+              className="btn-secondary w-full gap-2 sm:w-auto"
+              type="button"
+              onClick={() => openLabelDialog()}
+            >
+              <Barcode size={16} /> {t("barcode.labels.button")}
+            </button>
             {/*<button className="btn-secondary w-full sm:w-auto" type="button">*/}
             {/*  <Upload size={16} /> {t('inventory.importItems')}*/}
             {/*</button>*/}
@@ -1422,10 +1512,17 @@ export default function Inventory() {
             <span className="pl-3 text-secondary-400">🔍</span>
             <input
               id="inventory-search-input"
+              data-barcode-input
               className="w-full bg-transparent focus:border-none focus:ring-0 border-none"
               placeholder={t("inventory.searchItems")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+            />
+            <BarcodeScanButton
+              className="mr-1 h-9 w-9 rounded-lg border-none shadow-none"
+              title={t("barcode.findItemTitle")}
+              hint={t("barcode.scanCodeHint")}
+              onDetected={findScannedItem}
             />
           </div>
           <select
@@ -1660,6 +1757,11 @@ export default function Inventory() {
                         icon: Layers,
                         onClick: () => openDetailDialog(item.id, "lots"),
                       },
+                      {
+                        label: t("barcode.labels.rowAction"),
+                        icon: Barcode,
+                        onClick: () => openLabelDialog([item.id]),
+                      },
                       ...(canManageInventory
                         ? [
                             {
@@ -1829,6 +1931,11 @@ export default function Inventory() {
                               label: t("inventory.detail.lots") || "Stock lots",
                               icon: Layers,
                               onClick: () => openDetailDialog(item.id, "lots"),
+                            },
+                            {
+                              label: t("barcode.labels.rowAction"),
+                              icon: Barcode,
+                              onClick: () => openLabelDialog([item.id]),
                             },
                             {
                               label: t("inventory.detail.history") || "History",
@@ -2251,14 +2358,24 @@ export default function Inventory() {
                           (barcode)
                         </span>
                       </label>
-                      <input
-                        id="inventory-item-code"
-                        className="input mt-1"
-                        name="itemCode"
-                        value={form.itemCode}
-                        onChange={handleFormChange}
-                        placeholder={t("inventory.itemCodePlaceholder")}
-                      />
+                      <div className="mt-1 flex items-center gap-2">
+                        <input
+                          id="inventory-item-code"
+                          data-barcode-input
+                          className="input min-w-0 flex-1"
+                          name="itemCode"
+                          value={form.itemCode}
+                          onChange={handleFormChange}
+                          placeholder={t("inventory.itemCodePlaceholder")}
+                          autoComplete="off"
+                        />
+                        <BarcodeScanButton
+                          label={t("barcode.scanIntoCode")}
+                          title={t("barcode.scanCodeTitle")}
+                          hint={t("barcode.scanCodeHint")}
+                          onDetected={fillScannedItemCode}
+                        />
+                      </div>
                     </div>
 
                     {showJewelleryFields ? (
@@ -2680,6 +2797,12 @@ export default function Inventory() {
           </div>
         </form>
       </Dialog>
+
+      <BarcodeLabelsDialog
+        isOpen={labelDialog.open}
+        onClose={() => setLabelDialog({ open: false, productIds: [] })}
+        initialProductIds={labelDialog.productIds}
+      />
 
       <ProductDetailDialog
         isOpen={isDetailOpen}

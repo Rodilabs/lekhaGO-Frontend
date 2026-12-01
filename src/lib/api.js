@@ -6,6 +6,11 @@ import {
 } from "./storage";
 import { normalizePopularAnalyticsResponse } from "./inventory/analyticsPopular";
 import { normalizeLedgerReportResponse } from "./money/ledger";
+import {
+  barcodeUnitType,
+  cleanBarcode,
+  findProductByBarcode,
+} from "./inventory/barcode";
 import { toQueryKey, toQueryString } from "./queryKey";
 import {
   normalizeStaffCollection,
@@ -507,6 +512,64 @@ function unwrapList(payload) {
   return findArray(payload, 0) || [];
 }
 
+// Set once the backend has answered that it has no /api/products/scan yet,
+// so later scans go straight to the search fallback.
+let productScanEndpointMissing = false;
+
+function toScanResult(product, code, matchedBy = "sku", unitType) {
+  if (!product || typeof product !== "object") return null;
+  return {
+    product,
+    matchedBy,
+    unitType:
+      unitType === "secondary" || unitType === "primary"
+        ? unitType
+        : barcodeUnitType(product, code),
+  };
+}
+
+// Finds the one product carrying a scanned code. Uses the backend's exact
+// /api/products/scan when it has one; otherwise searches products and keeps
+// only an exact item-code match, so a scan never adds the wrong item.
+async function scanProductByCode(rawCode) {
+  const code = cleanBarcode(rawCode);
+  if (!code) return null;
+
+  if (!productScanEndpointMissing) {
+    try {
+      const payload = await request(
+        `/api/products/scan?code=${encodeURIComponent(code)}`,
+        { method: "GET" },
+        { cache: { enabled: false } },
+      );
+      const product =
+        payload?.product || payload?.data?.product || payload?.item || null;
+      return toScanResult(product, code, payload?.matchedBy, payload?.unitType);
+    } catch (error) {
+      if (error?.unauthorized || error?.inactiveUser) throw error;
+      if (!error?.status) throw error;
+      if (error.status === 401 || error.status === 403) throw error;
+      if (error.payload?.errorCode === "PRODUCT_CODE_NOT_FOUND") return null;
+      // Anything else means this backend has no scan endpoint yet.
+      productScanEndpointMissing = true;
+    }
+  }
+
+  const searches = [
+    () => collectionRequest("/api/products", { search: code, limit: 25 }, { cache: { enabled: false } }),
+    () => collectionRequest("/api/products/lookup", { search: code, limit: 25 }, { cache: { enabled: false } }),
+  ];
+  for (const search of searches) {
+    const response = await search().catch((error) => {
+      if (!error?.status || error.status === 401 || error.status === 403) throw error;
+      return null;
+    });
+    const match = findProductByBarcode(response?.items || [], code);
+    if (match) return toScanResult(match, code);
+  }
+  return null;
+}
+
 export const api = {
   register: (data) =>
     request("/api/auth/register", {
@@ -901,6 +964,11 @@ export const api = {
         force: true,
       }),
     ),
+  /**
+   * The product a scanned barcode belongs to, as
+   * `{ product, matchedBy, unitType }`, or null when no product has it.
+   */
+  scanProduct: (code) => scanProductByCode(code),
   lookupProducts: (params = {}) =>
     collectionRequest(
       "/api/products/lookup",

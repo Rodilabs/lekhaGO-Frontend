@@ -23,6 +23,13 @@ import QuickActionSuccessDialog from "../../components/orders/QuickActionSuccess
 import QuickPosCheckoutDialog from "../../components/sales/QuickPosCheckoutDialog.jsx";
 import { Dialog } from "../../components/ui/Dialog.tsx";
 import MobileFormStepper from "../../components/form/MobileFormStepper.jsx";
+import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
+import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
+import {
+  barcodeUnitType,
+  buildBarcodeIndex,
+  findInBarcodeIndex,
+} from "../../lib/inventory/barcode.js";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useBusinessSettings } from "../../lib/business/businessSettings.jsx";
@@ -682,6 +689,7 @@ export default function QuickPos() {
         product.companyName,
         product.categoryName,
         product.primaryUnit,
+        product.sku,
       ]
         .filter(Boolean)
         .join(" ")
@@ -1057,6 +1065,97 @@ export default function QuickPos() {
       return [...previous, buildCartItem(product, lineUnit)];
     });
   };
+
+  // ── Barcode scanning ──────────────────────────────────────────────
+  // A scan finds the product by its item code among the loaded products, or
+  // asks the server (shops with more products than we load), then adds one.
+  // `cartRef` (declared above) always holds the latest cart.
+  const barcodeIndex = useMemo(() => buildBarcodeIndex(products), [products]);
+
+  const findScannedProduct = async (code) => {
+    const local = findInBarcodeIndex(barcodeIndex, code);
+    if (local) return { product: local, unitType: barcodeUnitType(local, code) };
+    const result = await api.scanProduct(code);
+    if (!result?.product) return null;
+    const product = normalizePosProduct(result.product);
+    if (!product.id) return null;
+    setProducts((previous) =>
+      previous.some((entry) => String(entry.id) === String(product.id))
+        ? previous
+        : [...previous, product],
+    );
+    return { product, unitType: result.unitType };
+  };
+
+  const addScannedCode = async (code) => {
+    const found = await findScannedProduct(code);
+    if (!found) {
+      return {
+        tone: "error",
+        title: t("barcode.notFound"),
+        detail: t("barcode.notFoundHint", { code }),
+      };
+    }
+
+    const { product } = found;
+    const lineUnit =
+      found.unitType === "secondary" && product.secondaryUnit
+        ? "secondary"
+        : "primary";
+    const current = cartRef.current;
+    const existing = current.find((item) =>
+      isSameCartLine(item, product.id, lineUnit),
+    );
+    const remaining = getRemainingUnitQuantity(product, current, {
+      unitType: lineUnit,
+      skip: (item) => Boolean(existing) && item._key === existing._key,
+      fallback: existing || product,
+    });
+    const nextQty = existing ? Number(existing.quantity || 0) + 1 : 1;
+    const hasOtherLines = current.some(
+      (item) => String(item.productId) === String(product.id),
+    );
+    const blocked = existing
+      ? nextQty > remaining + 1e-6
+      : hasOtherLines && remaining <= 0;
+
+    if (blocked) {
+      return {
+        tone: "warning",
+        title: t("barcode.notEnoughStock"),
+        detail: t("barcode.stockLeft", {
+          name: product.name,
+          available: Math.max(Number(remaining) || 0, 0),
+        }),
+      };
+    }
+
+    addProductToCart(product, lineUnit);
+    return {
+      tone: "success",
+      title: product.name,
+      detail: `${t("barcode.addedQty", { qty: nextQty })} · ${money(
+        lineUnit === "secondary"
+          ? product.secondarySalePrice || product.salePrice
+          : product.salePrice,
+      )}`,
+    };
+  };
+
+  // A hardware scanner scanning on this screen (or into the search box).
+  useBarcodeScanner(
+    async (code) => {
+      try {
+        const outcome = await addScannedCode(code);
+        setSearch("");
+        if (outcome.tone === "success") return;
+        showError(outcome.detail ? `${outcome.title} · ${outcome.detail}` : outcome.title);
+      } catch (error) {
+        showError(error?.message || t("barcode.lookupFailed"));
+      }
+    },
+    { enabled: !checkoutOpen },
+  );
 
   const updateCartQuantity = (lineKey, nextQuantity) => {
     if (!lineKey) return;
@@ -2053,6 +2152,7 @@ export default function QuickPos() {
                     />
                   )}
                   <input
+                    data-barcode-input
                     className={`h-12 w-full rounded-2xl border border-secondary-200 bg-mist text-base font-medium text-ink focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 transition shadow-2xs ${
                       search ? "px-4 pr-10" : "pl-11 pr-4"
                     }`}
@@ -2075,6 +2175,14 @@ export default function QuickPos() {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <BarcodeScanButton
+                    variant="button"
+                    continuous
+                    className="h-12 rounded-2xl px-4 text-xs font-bold"
+                    title={t("barcode.scanItemsTitle")}
+                    hint={t("barcode.scanItemsHint")}
+                    onDetected={addScannedCode}
+                  />
                   {categoryOptions.length > 7 && (
                     <select
                       id="quick-pos-category"

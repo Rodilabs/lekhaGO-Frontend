@@ -23,6 +23,9 @@ import { useI18n } from '../../lib/i18n.jsx';
 import FileUpload from '../../components/form/FileUpload';
 import DynamicAttributes from '../../components/orders/DynamicAttributes';
 import AsyncSearchableSelect from '../../components/form/AsyncSearchableSelect.jsx';
+import BarcodeScanButton from '../../components/inventory/BarcodeScanButton.jsx';
+import useBarcodeScanner from '../../hooks/useBarcodeScanner.js';
+import { barcodeUnitType, findProductByBarcode } from '../../lib/inventory/barcode.js';
 import dayjs, { formatMaybeDate, todayISODate } from '../../lib/dates/datetime';
 import { useSaleStore } from '../../stores/sales';
 import { useProductStore } from '../../stores/products';
@@ -528,6 +531,111 @@ export default function Sales() {
     setStatus({ type: 'info', message: '' });
     closeItemDialog();
   };
+
+  // ── Barcode scanning ──────────────────────────────────────────────
+  // Outside the item dialog a scan adds one of the item to the bill; inside
+  // it, a scan picks the item for the line being edited.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const findScannedProduct = async (code) => {
+    const cached = findProductByBarcode(Object.values(productDirectory), code);
+    if (cached) return { product: cached, unitType: barcodeUnitType(cached, code) };
+    const result = await api.scanProduct(code);
+    if (!result?.product) return null;
+    const product = {
+      ...normalizeLookupProduct(result.product),
+      taxRate: Number(result.product.taxRate ?? 0),
+    };
+    if (!product.id) return null;
+    cacheProducts([product]);
+    return { product, unitType: result.unitType };
+  };
+
+  const scannedUnitPrice = (product, unitType) => {
+    if (unitType === 'secondary') {
+      const explicit = Number(product.secondarySalePrice || 0);
+      if (explicit > 0) return String(explicit);
+      const rate = Number(product.conversionRate || 0);
+      const primary = Number(product.salePrice || 0);
+      return rate > 0 && primary > 0 ? String((primary / rate).toFixed(4)) : '0';
+    }
+    return String(Number(product.salePrice || 0));
+  };
+
+  const addScannedCode = async (code) => {
+    const found = await findScannedProduct(code);
+    if (!found) {
+      return { tone: 'error', title: t('barcode.notFound'), detail: t('barcode.notFoundHint', { code }) };
+    }
+    const { product } = found;
+    const unitType = found.unitType === 'secondary'
+      && product.secondaryUnit
+      && Number(product.conversionRate || 0) > 0 ? 'secondary' : 'primary';
+    const current = itemsRef.current;
+    const remaining = getRemainingUnitQuantity(product, current, { unitType, fallback: product });
+    if (1 > remaining + 1e-6) {
+      return {
+        tone: 'warning',
+        title: t('barcode.notEnoughStock'),
+        detail: t('barcode.stockLeft', { name: product.name, available: Math.max(Number(remaining) || 0, 0) }),
+      };
+    }
+
+    const unitPrice = scannedUnitPrice(product, unitType);
+    const sameLineIndex = current.findIndex((item) => (
+      String(item.productId) === String(product.id)
+      && (item.unitType || 'primary') === unitType
+      && Number(item.unitPrice || 0) === Number(unitPrice)
+    ));
+    const nextQty = sameLineIndex >= 0 ? Number(current[sameLineIndex].quantity || 0) + 1 : 1;
+
+    if (sameLineIndex >= 0) {
+      setItems((prev) => prev.map((item, index) => (
+        index === sameLineIndex
+          ? { ...item, quantity: String(nextQty), lineTotal: (nextQty * Number(item.unitPrice || 0)).toFixed(2) }
+          : item
+      )));
+    } else {
+      setItems((prev) => [...prev, {
+        ...emptyItem,
+        productId: product.id,
+        unitType,
+        unitPrice,
+        taxRate: String(product.taxRate || 0),
+        lineTotal: Number(unitPrice).toFixed(2),
+      }]);
+    }
+    setStatus({ type: 'info', message: '' });
+    return {
+      tone: 'success',
+      title: product.name,
+      detail: `${t('barcode.addedQty', { qty: nextQty })} · ${money(unitPrice)}`,
+    };
+  };
+
+  const selectScannedCode = async (code) => {
+    const found = await findScannedProduct(code);
+    if (!found) {
+      return { tone: 'error', title: t('barcode.notFound'), detail: t('barcode.notFoundHint', { code }) };
+    }
+    handleDraftProductSelection(toProductLookupOption(found.product));
+    return { tone: 'success', title: found.product.name, detail: t('barcode.itemSelected') };
+  };
+
+  useBarcodeScanner(
+    async (code) => {
+      try {
+        const outcome = showItemDialog ? await selectScannedCode(code) : await addScannedCode(code);
+        if (outcome.tone !== 'success') {
+          setStatus({ type: 'error', message: `${outcome.title} · ${outcome.detail}` });
+        }
+      } catch (error) {
+        setStatus({ type: 'error', message: error?.message || t('barcode.lookupFailed') });
+      }
+    },
+    { enabled: isOpen },
+  );
 
   const removeItem = (index) => {
     setItems((prev) => {
@@ -1268,9 +1376,19 @@ export default function Sales() {
               action={(
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                   <span className="text-sm font-semibold text-secondary-500">{items.length} {t('sales.items')}</span>
-                  <button className="btn-ghost w-full sm:w-auto" type="button" onClick={openItemDialogForCreate}>
-                    {t('sales.addItem')}
-                  </button>
+                  <div className="flex gap-2">
+                    <BarcodeScanButton
+                      variant="button"
+                      continuous
+                      className="flex-1 sm:flex-none"
+                      title={t('barcode.scanItemsTitle')}
+                      hint={t('barcode.scanItemsHint')}
+                      onDetected={addScannedCode}
+                    />
+                    <button className="btn-ghost flex-1 sm:w-auto sm:flex-none" type="button" onClick={openItemDialogForCreate}>
+                      {t('sales.addItem')}
+                    </button>
+                  </div>
                 </div>
               )}
             >
@@ -1333,10 +1451,21 @@ export default function Sales() {
                 }) : (
                   <div className="rounded-[24px] border border-dashed border-slate-300 bg-mist/70 px-4 py-8 text-center dark:border-slate-700 dark:bg-slate-900/30">
                     <p className="text-sm text-secondary-500">{t('sales.addFirstItem')}</p>
-                    <button className="btn-primary mt-4 w-full sm:w-auto" type="button" onClick={openItemDialogForCreate}>
-                      <Plus size={15} className="mr-1.5 inline" />
-                      {t('sales.addItem')}
-                    </button>
+                    <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
+                      <button className="btn-primary w-full sm:w-auto" type="button" onClick={openItemDialogForCreate}>
+                        <Plus size={15} className="mr-1.5 inline" />
+                        {t('sales.addItem')}
+                      </button>
+                      <BarcodeScanButton
+                        variant="button"
+                        continuous
+                        className="w-full sm:w-auto"
+                        label={t('barcode.scanItemsTitle')}
+                        title={t('barcode.scanItemsTitle')}
+                        hint={t('barcode.scanItemsHint')}
+                        onDetected={addScannedCode}
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1372,8 +1501,9 @@ export default function Sales() {
 
                 <div>
                   <label className="label">{t('sales.product')}</label>
+                  <div className="mt-1 flex items-start gap-2">
                   <AsyncSearchableSelect
-                    className="mt-1"
+                    className="min-w-0 flex-1"
                     value={itemDraft.productId}
                     selectedOption={itemDraftProduct ? toProductLookupOption(itemDraftProduct) : null}
                     onChange={handleDraftProductSelection}
@@ -1395,6 +1525,12 @@ export default function Sales() {
                       </div>
                     )}
                   />
+                  <BarcodeScanButton
+                    title={t('barcode.findItemTitle')}
+                    hint={t('barcode.scanCodeHint')}
+                    onDetected={selectScannedCode}
+                  />
+                  </div>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">

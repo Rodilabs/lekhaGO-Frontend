@@ -11,6 +11,7 @@
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "barcode-detector": "^3.2.5",
     "dayjs": "^1.11.20",
     "lucide-react": "^0.575.0",
     "nepali-date-converter": "^3.4.0",

@@ -119,6 +119,23 @@ export default defineConfig(({ mode }) => ({
             },
           },
           {
+            // The camera barcode reader (~1 MB). Kept out of the install so the
+            // app stays light; cached the first time someone opens the scanner
+            // so it then works offline.
+            urlPattern: ({ url }) =>
+              url.origin === self.location.origin &&
+              url.pathname.endsWith(".wasm"),
+            handler: "CacheFirst",
+            options: {
+              cacheName: "app-wasm",
+              cacheableResponse: { statuses: [0, 200] },
+              expiration: {
+                maxEntries: 4,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+            },
+          },
+          {
             urlPattern: ({ request, url }) =>
               request.destination === "font" &&
               url.origin === self.location.origin,
@@ -142,6 +159,10 @@ export default defineConfig(({ mode }) => ({
   ].filter(Boolean),
   server: {
     port: 5173,
+    // Phones only allow the camera on HTTPS. For testing barcode scanning on a
+    // phone, run `cloudflared tunnel --url http://localhost:5173` and open the
+    // https://….trycloudflare.com link it prints.
+    allowedHosts: [".trycloudflare.com"],
     watch: {
       ignored: [
         "**/*.{test,spec}.{js,jsx,ts,tsx}",
