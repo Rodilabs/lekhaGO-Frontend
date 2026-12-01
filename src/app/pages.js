@@ -28,6 +28,7 @@ export const Landing = lazy(() => import('../pages/marketing/Landing'));
 export const Invoice = lazy(() => import('../pages/sales/Invoice'));
 export const Tables = lazy(() => import('../pages/cafe/Tables'));
 export const CashierBilling = lazy(() => import('../pages/cafe/CashierBilling'));
+export const PhoneScanner = lazy(() => import('../pages/sales/PhoneScanner'));
 export const PaymentCallback = lazy(() => import('../pages/marketing/PaymentCallback'));
 export const RestaurantFloor = lazy(() => import('../pages/restaurant/RestaurantFloor'));
 export const RestaurantOrder = lazy(() => import('../pages/restaurant/RestaurantOrder'));

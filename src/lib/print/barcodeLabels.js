@@ -1,14 +1,26 @@
-// Printable barcode labels: one self-contained page per print job, so label
-// sizes don't fight with the app's invoice print styles.
+// Barcode labels: pick a label size, draw each label as a printer-exact
+// picture (see labelRaster.js), then print it, save a PDF, or save PNGs for a
+// label printer's own phone app.
 
-import { barcodeSvg, canPrintBarcode } from '../inventory/barcodeSvg.js';
+import { canPrintBarcode } from '../inventory/barcodeSvg.js';
 import { cleanBarcode } from '../inventory/barcode.js';
 import { isMobileLike } from './print.js';
+import { TEXT_SIZES, canvasToBits, renderLabelCanvas } from './labelRaster.js';
+import { buildLabelsPdf, safeFileName, setPngDpi } from './labelFiles.js';
 
-/** Label layouts. Roll sizes print one label per page, as label printers expect. */
+/**
+ * Label sizes. Roll sizes print one label per page, as label printers expect;
+ * the list covers the common rolls for 2-inch (15–50 mm) Bluetooth printers.
+ */
 export const LABEL_LAYOUTS = {
+  'roll-50x30': { kind: 'roll', width: 50, height: 30 },
   'roll-50x25': { kind: 'roll', width: 50, height: 25 },
+  'roll-40x30': { kind: 'roll', width: 40, height: 30 },
+  'roll-40x20': { kind: 'roll', width: 40, height: 20 },
   'roll-38x25': { kind: 'roll', width: 38, height: 25 },
+  'roll-30x20': { kind: 'roll', width: 30, height: 20 },
+  'roll-30x15': { kind: 'roll', width: 30, height: 15 },
+  custom: { kind: 'roll', width: 50, height: 30 },
   'a4-3x8': {
     kind: 'sheet',
     width: 63.5,
@@ -23,6 +35,58 @@ export const LABEL_LAYOUTS = {
 
 export const DEFAULT_LABEL_LAYOUT = 'roll-50x25';
 export const MAX_LABELS_PER_PRINT = 3000;
+export const PRINTER_DPIS = [203, 300];
+export const CUSTOM_LIMITS = { minWidth: 15, maxWidth: 110, minHeight: 10, maxHeight: 150 };
+// Office printers get a finer picture than label printers.
+const SHEET_DPI = 300;
+
+export const DEFAULT_LABEL_SETTINGS = {
+  layout: DEFAULT_LABEL_LAYOUT,
+  custom: { width: 50, height: 30 },
+  dpi: 203,
+  rotate: false,
+  textSize: 'normal',
+  show: { name: true, price: true, code: true },
+};
+
+function clampNumber(value, min, max, fallback) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, number));
+}
+
+/** Saved settings made safe: unknown values fall back to the defaults. */
+export function normalizeLabelSettings(saved = {}) {
+  const defaults = DEFAULT_LABEL_SETTINGS;
+  return {
+    layout: LABEL_LAYOUTS[saved.layout] ? saved.layout : defaults.layout,
+    custom: {
+      width: clampNumber(saved.custom?.width, CUSTOM_LIMITS.minWidth, CUSTOM_LIMITS.maxWidth, defaults.custom.width),
+      height: clampNumber(saved.custom?.height, CUSTOM_LIMITS.minHeight, CUSTOM_LIMITS.maxHeight, defaults.custom.height),
+    },
+    dpi: PRINTER_DPIS.includes(Number(saved.dpi)) ? Number(saved.dpi) : defaults.dpi,
+    rotate: saved.rotate === true,
+    textSize: TEXT_SIZES[saved.textSize] ? saved.textSize : defaults.textSize,
+    show: { name: saved.show?.name !== false, price: saved.show?.price !== false, code: saved.show?.code !== false },
+  };
+}
+
+/** The label size in use, with a custom size filled in. */
+export function resolveLabelLayout(settings = DEFAULT_LABEL_SETTINGS) {
+  const key = LABEL_LAYOUTS[settings.layout] ? settings.layout : DEFAULT_LABEL_LAYOUT;
+  const layout = { ...LABEL_LAYOUTS[key], key };
+  if (key === 'custom') {
+    const custom = normalizeLabelSettings({ custom: settings.custom }).custom;
+    layout.width = custom.width;
+    layout.height = custom.height;
+  }
+  return layout;
+}
+
+/** Dots per inch the labels are drawn at. */
+export function labelDpi(settings, layout = resolveLabelLayout(settings)) {
+  return layout.kind === 'sheet' ? SHEET_DPI : normalizeLabelSettings(settings).dpi;
+}
 
 /** How many labels a product gets for a quantity mode. */
 export function labelCountFor(product, mode, customCount = 1) {
@@ -67,7 +131,9 @@ export function isPrintableProduct(product) {
 }
 
 export function labelPageCount(totalLabels, layoutKey) {
-  const layout = LABEL_LAYOUTS[layoutKey] || LABEL_LAYOUTS[DEFAULT_LABEL_LAYOUT];
+  const layout = typeof layoutKey === 'object' && layoutKey
+    ? layoutKey
+    : LABEL_LAYOUTS[layoutKey] || LABEL_LAYOUTS[DEFAULT_LABEL_LAYOUT];
   if (!totalLabels) return 0;
   return layout.kind === 'sheet' ? Math.ceil(totalLabels / (layout.columns * layout.rows)) : totalLabels;
 }
@@ -80,69 +146,143 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-function labelHtml(entry, show) {
-  return `<div class="label">${
-    show.name ? `<div class="name">${escapeHtml(entry.name)}</div>` : ''
-  }<div class="bars">${barcodeSvg(entry.code)}</div><div class="foot">${
-    show.code ? `<span class="code">${escapeHtml(entry.code)}</span>` : '<span></span>'
-  }${show.price && entry.price ? `<span class="price">${escapeHtml(entry.price)}</span>` : ''}</div></div>`;
+/**
+ * Draws one picture per item (copies reuse it). `entries` is a list of
+ * `{ name, code, price, count }`. Returns
+ * `{ layout, dpi, rotate, labels: [{ entry, canvas, warnings }] }`.
+ */
+export function renderLabels(entries, settings) {
+  const normalized = normalizeLabelSettings(settings);
+  const layout = resolveLabelLayout(normalized);
+  const dpi = labelDpi(normalized, layout);
+  // Sheets never rotate: the office printer lays them out itself.
+  const rotate = layout.kind === 'roll' && normalized.rotate;
+  const labels = entries
+    .filter((entry) => canPrintBarcode(entry.code) && entry.count > 0)
+    .map((entry) => {
+      const { canvas, warnings } = renderLabelCanvas(entry, layout, {
+        dpi,
+        rotate,
+        textScale: TEXT_SIZES[normalized.textSize],
+        show: normalized.show,
+      });
+      return { entry, canvas, warnings };
+    });
+  return { layout, dpi, rotate, labels };
 }
 
-function layoutCss(layout) {
-  if (layout.kind === 'roll') {
-    return `
-@page { size: ${layout.width}mm ${layout.height}mm; margin: 0; }
-.sheet { display: block; }
-.label { width: ${layout.width}mm; height: ${layout.height}mm; page-break-after: always; break-after: page; }
-.label:last-child { page-break-after: auto; break-after: auto; }`;
+/** Where each label sits on its page, in mm. Pure, so it's easy to test. */
+export function planLabelPages(counts, layout, rotate = false) {
+  const pages = [];
+  if (layout.kind === 'sheet') {
+    const perPage = layout.columns * layout.rows;
+    let slot = 0;
+    counts.forEach((count, image) => {
+      for (let copy = 0; copy < count; copy += 1) {
+        if (slot % perPage === 0) pages.push({ width: 210, height: 297, placements: [] });
+        const index = slot % perPage;
+        const column = index % layout.columns;
+        const row = Math.floor(index / layout.columns);
+        pages[pages.length - 1].placements.push({
+          image,
+          x: layout.marginSide + column * (layout.width + (layout.gapX || 0)),
+          y: layout.marginTop + row * (layout.height + (layout.gapY || 0)),
+          w: layout.width,
+          h: layout.height,
+        });
+        slot += 1;
+      }
+    });
+    return pages;
   }
-  return `
-@page { size: A4 portrait; margin: ${layout.marginTop}mm ${layout.marginSide}mm 0; }
-.page { display: grid; grid-template-columns: repeat(${layout.columns}, ${layout.width}mm); grid-auto-rows: ${layout.height}mm; column-gap: ${layout.gapX}mm; page-break-after: always; break-after: page; }
-.page:last-child { page-break-after: auto; break-after: auto; }
-.label { width: ${layout.width}mm; height: ${layout.height}mm; }`;
+  const width = rotate ? layout.height : layout.width;
+  const height = rotate ? layout.width : layout.height;
+  counts.forEach((count, image) => {
+    for (let copy = 0; copy < count; copy += 1) {
+      pages.push({ width, height, placements: [{ image, x: 0, y: 0, w: width, h: height }] });
+    }
+  });
+  return pages;
+}
+
+function sizeTag(rendered) {
+  const { layout, rotate } = rendered;
+  if (layout.kind === 'sheet') return 'A4';
+  return rotate ? `${layout.height}x${layout.width}mm` : `${layout.width}x${layout.height}mm`;
+}
+
+/** A PDF with one page per label (or A4 sheets), each page the exact label size. */
+export async function labelsPdfFile(rendered, title = 'Barcode labels') {
+  const images = rendered.labels.map((label) => canvasToBits(label.canvas));
+  const pages = planLabelPages(rendered.labels.map((label) => label.entry.count), rendered.layout, rendered.rotate);
+  const bytes = await buildLabelsPdf({ images, pages, title });
+  const name = `barcode-labels-${sizeTag(rendered)}.pdf`;
+  return new File([bytes], name, { type: 'application/pdf' });
+}
+
+function canvasToPngBytes(canvas) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(async (blob) => {
+      if (!blob) {
+        reject(new Error('Could not make the picture'));
+        return;
+      }
+      resolve(new Uint8Array(await blob.arrayBuffer()));
+    }, 'image/png');
+  });
+}
+
+/** One PNG per item, tagged with the printer's dpi. Copies are set in the printer app. */
+export async function labelPngFiles(rendered) {
+  const used = new Map();
+  return Promise.all(
+    rendered.labels.map(async ({ entry, canvas }) => {
+      let base = `${safeFileName(entry.code)}-${sizeTag(rendered)}`;
+      const seen = used.get(base) || 0;
+      used.set(base, seen + 1);
+      if (seen) base = `${base}-${seen + 1}`;
+      const bytes = setPngDpi(await canvasToPngBytes(canvas), rendered.dpi);
+      return new File([bytes], `${base}.png`, { type: 'image/png' });
+    }),
+  );
 }
 
 /**
- * The whole print document. `entries` is a list of
- * `{ name, code, price, count }`; each is repeated `count` times.
+ * The print document: the label pictures placed at their true size in mm.
+ * `imageUrls[i]` is the picture of `rendered.labels[i]`.
  */
-export function buildLabelsDocument(entries, { layout: layoutKey = DEFAULT_LABEL_LAYOUT, show = {}, title = 'Barcode labels' } = {}) {
-  const layout = LABEL_LAYOUTS[layoutKey] || LABEL_LAYOUTS[DEFAULT_LABEL_LAYOUT];
-  const visible = { name: show.name !== false, price: show.price !== false, code: show.code !== false };
-  const labels = [];
-  entries.forEach((entry) => {
-    if (!canPrintBarcode(entry.code)) return;
-    const single = labelHtml(entry, visible);
-    for (let i = 0; i < entry.count; i += 1) labels.push(single);
-  });
+export function buildLabelsDocument(rendered, imageUrls, { title = 'Barcode labels' } = {}) {
+  const { layout } = rendered;
+  const pages = planLabelPages(rendered.labels.map((label) => label.entry.count), layout, rendered.rotate);
+  const img = (placement) =>
+    `<img class="label" src="${escapeHtml(imageUrls[placement.image])}" alt="" style="width:${placement.w}mm;height:${placement.h}mm">`;
 
+  let pageCss;
   let body;
   if (layout.kind === 'sheet') {
-    const perPage = layout.columns * layout.rows;
-    const pages = [];
-    for (let i = 0; i < labels.length; i += perPage) {
-      pages.push(`<div class="page">${labels.slice(i, i + perPage).join('')}</div>`);
-    }
-    body = pages.join('');
+    pageCss = `@page { size: A4 portrait; margin: 0; }
+.page { position: relative; width: 210mm; height: 297mm; overflow: hidden; page-break-after: always; break-after: page; }
+.page .label { position: absolute; }`;
+    body = pages
+      .map((page) => `<div class="page">${page.placements
+        .map((placement) => img(placement).replace('style="', `style="left:${placement.x}mm;top:${placement.y}mm;`))
+        .join('')}</div>`)
+      .join('');
   } else {
-    body = labels.join('');
+    const { width, height } = pages[0] || { width: layout.width, height: layout.height };
+    pageCss = `@page { size: ${width}mm ${height}mm; margin: 0; }
+.page { width: ${width}mm; height: ${height}mm; overflow: hidden; page-break-after: always; break-after: page; }`;
+    body = pages.map((page) => `<div class="page">${img(page.placements[0])}</div>`).join('');
   }
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>${escapeHtml(title)}</title><style>
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: #fff; color: #000; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
-.label { display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; padding: 1.6mm 2.2mm 1.2mm; }
-.name { font-size: 7.5pt; font-weight: 600; line-height: 1.15; max-height: 2.3em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.bars { flex: 1 1 auto; min-height: 7mm; margin: 0.8mm 0; }
-.bars svg { display: block; width: 100%; height: 100%; }
-.foot { display: flex; align-items: baseline; justify-content: space-between; gap: 2mm; }
-.code { font: 600 7pt ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.price { font-size: 9pt; font-weight: 700; white-space: nowrap; }
-@media screen { body { background: #eee; padding: 12px; } .label { background: #fff; outline: 1px dashed #bbb; } .sheet > .label { margin: 0 auto 8px; } .page { justify-content: center; margin-bottom: 16px; } }
-${layoutCss(layout)}
-</style></head><body><div class="sheet">${body}</div></body></html>`;
+html, body { margin: 0; padding: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.label { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+.page:last-child { page-break-after: auto; break-after: auto; }
+@media screen { body { background: #eee; padding: 12px; } .page { background: #fff; margin: 0 auto 8px; outline: 1px dashed #bbb; } }
+${pageCss}
+</style></head><body>${body}</body></html>`;
 }
 
 function waitAndPrint(targetWindow, cleanup) {
@@ -154,11 +294,15 @@ function waitAndPrint(targetWindow, cleanup) {
       cleanup?.();
     }
   };
-  if (targetWindow.document.readyState === 'complete') {
-    targetWindow.setTimeout(trigger, 300);
-  } else {
-    targetWindow.addEventListener('load', () => targetWindow.setTimeout(trigger, 300), { once: true });
-  }
+  const whenImagesReady = () => {
+    const pending = [...targetWindow.document.images].filter((image) => !image.complete);
+    Promise.all(pending.map((image) => new Promise((resolve) => {
+      image.addEventListener('load', resolve, { once: true });
+      image.addEventListener('error', resolve, { once: true });
+    }))).then(() => targetWindow.setTimeout(trigger, 250));
+  };
+  if (targetWindow.document.readyState === 'complete') whenImagesReady();
+  else targetWindow.addEventListener('load', whenImagesReady, { once: true });
 }
 
 /**
@@ -174,13 +318,26 @@ export function openLabelPrintWindow() {
   }
 }
 
-/** Prints the labels document (the print dialog also offers Save as PDF). */
-export function printLabelsDocument(html, preOpenedWindow = null) {
+/** Prints the labels through the browser's print window. */
+export function printLabels(rendered, { title, preOpenedWindow = null } = {}) {
+  // Blob URLs are same-origin, so the print frame or window can show them,
+  // and the picture of an item is held once however many copies print.
+  const urls = rendered.labels.map((label) => {
+    const dataUrl = label.canvas.toDataURL('image/png');
+    const [, base64] = dataUrl.split(',');
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+  });
+  const release = () => window.setTimeout(() => urls.forEach((url) => URL.revokeObjectURL(url)), 10 * 60 * 1000);
+  const html = buildLabelsDocument(rendered, urls, { title });
+
   if (preOpenedWindow && !preOpenedWindow.closed) {
     preOpenedWindow.document.open();
     preOpenedWindow.document.write(html);
     preOpenedWindow.document.close();
-    waitAndPrint(preOpenedWindow);
+    waitAndPrint(preOpenedWindow, release);
     return;
   }
 
@@ -191,12 +348,14 @@ export function printLabelsDocument(html, preOpenedWindow = null) {
   const frameWindow = iframe.contentWindow;
   if (!frameWindow) {
     iframe.remove();
+    release();
     return;
   }
   frameWindow.document.open();
   frameWindow.document.write(html);
   frameWindow.document.close();
   waitAndPrint(frameWindow, () => {
+    release();
     window.setTimeout(() => iframe.remove(), 60000);
   });
 }

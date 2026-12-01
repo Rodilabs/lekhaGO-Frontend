@@ -90,16 +90,22 @@ export function canPrintBarcode(code) {
   return barcodeSymbology(code) !== null;
 }
 
+/** The barcode as a string of 1 (bar) and 0 (space) modules, or '' when it can't be drawn. */
+export function barcodeModules(rawCode) {
+  const symbology = barcodeSymbology(rawCode);
+  if (!symbology) return '';
+  return symbology.type === 'ean13'
+    ? ean13Modules(symbology.value)
+    : widthsToModules(code128Widths(symbology.value));
+}
+
 /**
  * The barcode as an SVG string, sized to fill its box. Black bars on white,
  * with the quiet zones scanners need on both sides.
  */
 export function barcodeSvg(rawCode, { quietModules = 10 } = {}) {
-  const symbology = barcodeSymbology(rawCode);
-  if (!symbology) return '';
-  const modules = symbology.type === 'ean13'
-    ? ean13Modules(symbology.value)
-    : widthsToModules(code128Widths(symbology.value));
+  const modules = barcodeModules(rawCode);
+  if (!modules) return '';
   const total = modules.length + quietModules * 2;
   let rects = '';
   let index = 0;

@@ -9,6 +9,7 @@ import {
   setBridgeSession,
 } from '@/lib/sessionBridge';
 import { getBusinessId, setPendingEmailVerification } from '@/lib/storage';
+import { takePairLink } from '@/lib/remoteScanner/relay';
 import { findWorkspace, normalizeWorkspacePayload } from '@/lib/business/workspaces';
 
 /**
@@ -74,10 +75,10 @@ export function useCompleteLogin() {
           accessControl: data.accessControl || data.user?.accessControl || null,
           workspaces: { items: workspaces },
         });
-        window.location.assign(buildAppRedirectPath('/app'));
+        window.location.assign(buildAppRedirectPath(takePairLink() || '/app'));
         return;
       }
-      navigate('/app');
+      navigate(takePairLink() || '/app');
     },
     [navigate, setSession, switchWorkspace]
   );
