@@ -1793,6 +1793,20 @@ export const api = {
   // session so we never open an EventSource the server will just reject.
   getEventsStatus: () => request("/api/events/status"),
 
+  // Phone as a scanner for a PC (see lib/remoteScanner/relay.js). Never cached.
+  sendRemoteScanMessage: (message) =>
+    request(
+      "/api/remote-scan/messages",
+      { method: "POST", body: JSON.stringify(message) },
+      { cache: { enabled: false } },
+    ),
+  getRemoteScanMessages: ({ sessionId, after = 0 }) =>
+    request(
+      `/api/remote-scan/messages?${new URLSearchParams({ sessionId, after: String(after) })}`,
+      { cache: "no-store" },
+      { cache: { enabled: false } },
+    ),
+
   // --- Restaurant add-on (only call when hasRestaurantAddon) ---
   getProductRecipe: (productId) =>
     request(

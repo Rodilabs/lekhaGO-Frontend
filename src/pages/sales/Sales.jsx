@@ -25,6 +25,8 @@ import DynamicAttributes from '../../components/orders/DynamicAttributes';
 import AsyncSearchableSelect from '../../components/form/AsyncSearchableSelect.jsx';
 import BarcodeScanButton from '../../components/inventory/BarcodeScanButton.jsx';
 import useBarcodeScanner from '../../hooks/useBarcodeScanner.js';
+import useRemoteScanner from '../../hooks/useRemoteScanner.js';
+import PhoneScannerButton from '../../components/sales/PhoneScannerButton.jsx';
 import { barcodeUnitType, findProductByBarcode } from '../../lib/inventory/barcode.js';
 import dayjs, { formatMaybeDate, todayISODate } from '../../lib/dates/datetime';
 import { useSaleStore } from '../../stores/sales';
@@ -636,6 +638,18 @@ export default function Sales() {
     },
     { enabled: isOpen },
   );
+
+  // A phone paired to this PC scans straight onto the open bill.
+  const remoteScanner = useRemoteScanner({
+    screen: 'sales',
+    canAccept: isOpen,
+    blocked: { tone: 'warning', title: t('remoteScan.openBillFirst'), detail: t('remoteScan.openBillFirstHint') },
+    onScan: async (code) => {
+      const outcome = showItemDialog ? await selectScannedCode(code) : await addScannedCode(code);
+      if (outcome.tone !== 'success') setStatus({ type: 'error', message: `${outcome.title} · ${outcome.detail}` });
+      return outcome;
+    },
+  });
 
   const removeItem = (index) => {
     setItems((prev) => {
@@ -1385,6 +1399,7 @@ export default function Sales() {
                       hint={t('barcode.scanItemsHint')}
                       onDetected={addScannedCode}
                     />
+                    <PhoneScannerButton remote={remoteScanner} className="hidden md:inline-flex" />
                     <button className="btn-ghost flex-1 sm:w-auto sm:flex-none" type="button" onClick={openItemDialogForCreate}>
                       {t('sales.addItem')}
                     </button>

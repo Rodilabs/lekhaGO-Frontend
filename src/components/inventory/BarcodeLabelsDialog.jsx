@@ -1,38 +1,42 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Printer, Search, Tag } from 'lucide-react';
+import { AlertTriangle, FileDown, ImageDown, Loader2, Printer, RotateCw, Search, Share2, Tag } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog.tsx';
 import Notice from '@/components/ui/Notice.jsx';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n.jsx';
 import { formatCurrency } from '@/lib/money/currency';
-import { barcodeSvg } from '@/lib/inventory/barcodeSvg';
+import { isMobileLike } from '@/lib/print/print';
+import { canShareFiles, downloadBlob, shareFiles } from '@/lib/print/labelFiles';
 import {
-  DEFAULT_LABEL_LAYOUT,
+  CUSTOM_LIMITS,
   LABEL_LAYOUTS,
   MAX_LABELS_PER_PRINT,
-  buildLabelsDocument,
+  PRINTER_DPIS,
   isPrintableProduct,
   labelCountFor,
   labelPageCount,
+  labelPngFiles,
+  labelsPdfFile,
   loadAllProducts,
+  normalizeLabelSettings,
   openLabelPrintWindow,
-  printLabelsDocument,
+  printLabels,
   productLabelCode,
+  renderLabels,
+  resolveLabelLayout,
 } from '@/lib/print/barcodeLabels';
 
 // Rows drawn at once; search narrows the rest. Selection still covers all.
 const VISIBLE_ROWS = 150;
 const SETTINGS_KEY = 'mms_barcode_label_settings';
 
+const TEXT_SIZE_KEYS = ['small', 'normal', 'large'];
+
 function readSettings() {
   try {
-    const saved = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || '{}');
-    return {
-      layout: LABEL_LAYOUTS[saved.layout] ? saved.layout : DEFAULT_LABEL_LAYOUT,
-      show: { name: saved.show?.name !== false, price: saved.show?.price !== false, code: saved.show?.code !== false },
-    };
+    return normalizeLabelSettings(JSON.parse(window.localStorage.getItem(SETTINGS_KEY) || '{}'));
   } catch {
-    return { layout: DEFAULT_LABEL_LAYOUT, show: { name: true, price: true, code: true } };
+    return normalizeLabelSettings();
   }
 }
 
@@ -42,30 +46,65 @@ function stockText(product) {
   return `${amount} ${product?.primaryUnit || ''}`.trim();
 }
 
-function LabelPreview({ product, layoutKey, show, money, t }) {
-  const layout = LABEL_LAYOUTS[layoutKey];
-  const code = productLabelCode(product);
-  const price = Number(product?.salePrice || 0) > 0 ? money(product.salePrice) : '';
+function labelEntry(product, money, count = 1) {
+  return {
+    name: product.name,
+    code: productLabelCode(product),
+    price: Number(product.salePrice || 0) > 0 ? money(product.salePrice) : '',
+    count,
+  };
+}
+
+// The preview is the very picture that gets printed or saved.
+function LabelPreview({ product, settings, money, t }) {
+  const preview = useMemo(() => {
+    if (!product) return null;
+    try {
+      const rendered = renderLabels([labelEntry(product, money)], settings);
+      const label = rendered.labels[0];
+      if (!label) return null;
+      return {
+        src: label.canvas.toDataURL('image/png'),
+        dotsWide: label.canvas.width,
+        dotsHigh: label.canvas.height,
+        warnings: label.warnings,
+        widthMm: rendered.rotate ? rendered.layout.height : rendered.layout.width,
+        heightMm: rendered.rotate ? rendered.layout.width : rendered.layout.height,
+        dpi: rendered.dpi,
+      };
+    } catch {
+      return null;
+    }
+    // money only formats; the product and settings decide the picture.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [product, settings]);
+
+  if (!preview) return <p className="text-center text-sm text-secondary-500">{t('barcode.labels.pickItems')}</p>;
+  // Shown at about 4 px per mm, never wider than the panel.
+  const scale = Math.min(4, 240 / preview.widthMm, 220 / preview.heightMm);
   return (
     <div className="flex flex-col items-center gap-2">
-      <div
-        className="flex flex-col justify-between overflow-hidden rounded-md bg-white px-2.5 py-2 text-black shadow-sm ring-1 ring-secondary-200"
-        style={{ width: `${layout.width * 4}px`, height: `${layout.height * 4}px` }}
-      >
-        {show.name ? (
-          <p className="line-clamp-2 text-[11px] font-semibold leading-tight">{product?.name}</p>
-        ) : null}
-        <div
-          className="my-1 min-h-[24px] flex-1 [&>svg]:h-full [&>svg]:w-full"
-          // The SVG is built from the item code only (no user HTML).
-          dangerouslySetInnerHTML={{ __html: barcodeSvg(code) }}
-        />
-        <div className="flex items-baseline justify-between gap-2">
-          {show.code ? <span className="truncate font-mono text-[10px] font-semibold tracking-wide">{code}</span> : <span />}
-          {show.price && price ? <span className="whitespace-nowrap text-xs font-bold">{price}</span> : null}
-        </div>
-      </div>
-      <p className="text-xs text-secondary-500">{t(`barcode.labels.layouts.${layoutKey}`)}</p>
+      <img
+        src={preview.src}
+        alt={t('barcode.labels.preview')}
+        className="rounded-sm bg-white shadow-sm ring-1 ring-secondary-200"
+        style={{ width: `${preview.widthMm * scale}px`, height: `${preview.heightMm * scale}px` }}
+      />
+      <p className="text-center text-xs text-secondary-500">
+        {t('barcode.labels.previewSize', {
+          width: preview.widthMm,
+          height: preview.heightMm,
+          dotsWide: preview.dotsWide,
+          dotsHigh: preview.dotsHigh,
+          dpi: preview.dpi,
+        })}
+      </p>
+      {preview.warnings.length ? (
+        <p className="flex items-start gap-1.5 rounded-xl bg-amber-50 px-2.5 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+          {t(`barcode.labels.warnings.${preview.warnings[0]}`)}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -88,6 +127,11 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
   const [customCount, setCustomCount] = useState('1');
   const [overrides, setOverrides] = useState({});
   const [settings, setSettings] = useState(readSettings);
+  const [busy, setBusy] = useState('');
+  const [actionError, setActionError] = useState('');
+  const updateSettings = (patch) => setSettings((previous) => normalizeLabelSettings({ ...previous, ...patch }));
+  const layout = resolveLabelLayout(settings);
+  const isRoll = layout.kind === 'roll';
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -150,7 +194,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
     [printable, selected],
   );
   const totalLabels = selectedProducts.reduce((sum, product) => sum + countFor(product), 0);
-  const pages = labelPageCount(totalLabels, settings.layout);
+  const pages = labelPageCount(totalLabels, layout);
   const tooMany = totalLabels > MAX_LABELS_PER_PRINT;
   const previewProduct = selectedProducts[0] || filtered[0] || null;
 
@@ -181,22 +225,50 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
     setOverrides({});
   };
 
+  const renderSelected = () =>
+    renderLabels(
+      selectedProducts.map((product) => labelEntry(product, money, countFor(product))),
+      settings,
+    );
+
   const handlePrint = () => {
+    setActionError('');
     // Opened first, straight from the tap, or phones block it.
     const printWindow = openLabelPrintWindow();
-    const entries = selectedProducts.map((product) => ({
-      name: product.name,
-      code: productLabelCode(product),
-      price: Number(product.salePrice || 0) > 0 ? money(product.salePrice) : '',
-      count: countFor(product),
-    }));
-    const html = buildLabelsDocument(entries, {
-      layout: settings.layout,
-      show: settings.show,
-      title: t('barcode.labels.title'),
-    });
-    printLabelsDocument(html, printWindow);
+    try {
+      printLabels(renderSelected(), { title: t('barcode.labels.title'), preOpenedWindow: printWindow });
+    } catch (error) {
+      printWindow?.close();
+      setActionError(error?.message || t('barcode.labels.exportFailed'));
+    }
   };
+
+  const runExport = async (kind) => {
+    setActionError('');
+    setBusy(kind);
+    // Let the spinner show before the drawing work starts.
+    await new Promise((resolve) => window.setTimeout(resolve, 30));
+    try {
+      const rendered = renderSelected();
+      const files = kind === 'pdf' ? [await labelsPdfFile(rendered, t('barcode.labels.title'))] : await labelPngFiles(rendered);
+      // On phones, hand the files straight to the printer's app.
+      if (isMobileLike() && canShareFiles(files)) {
+        await shareFiles(files, t('barcode.labels.title'));
+        return;
+      }
+      for (const file of files) {
+        downloadBlob(file, file.name);
+        // Browsers drop downloads fired in the same instant.
+        if (files.length > 1) await new Promise((resolve) => window.setTimeout(resolve, 350));
+      }
+    } catch (error) {
+      setActionError(error?.message || t('barcode.labels.exportFailed'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const shareMode = isMobileLike() && typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const modeButton = (value, label) => (
     <button
@@ -221,15 +293,34 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
         </span>
         {totalLabels ? <span> · {t('barcode.labels.pages', { count: pages })}</span> : null}
       </div>
-      <div className="flex gap-2">
-        <button type="button" className="btn-ghost flex-1 sm:flex-none" onClick={onClose}>
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-end">
+        <button type="button" className="btn-ghost hidden sm:inline-flex" onClick={onClose}>
           {t('common.cancel')}
         </button>
         <button
           type="button"
-          className="btn-primary flex-1 gap-2 sm:flex-none"
+          className="btn-secondary gap-2"
+          onClick={() => runExport('png')}
+          disabled={!totalLabels || tooMany || Boolean(busy)}
+          title={t('barcode.labels.pngHint')}
+        >
+          {busy === 'png' ? <Loader2 size={16} className="animate-spin" /> : shareMode ? <Share2 size={16} /> : <ImageDown size={16} />}
+          {t(shareMode ? 'barcode.labels.sharePng' : 'barcode.labels.downloadPng')}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary gap-2"
+          onClick={() => runExport('pdf')}
+          disabled={!totalLabels || tooMany || Boolean(busy)}
+        >
+          {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : shareMode ? <Share2 size={16} /> : <FileDown size={16} />}
+          {t(shareMode ? 'barcode.labels.sharePdf' : 'barcode.labels.downloadPdf')}
+        </button>
+        <button
+          type="button"
+          className="btn-primary col-span-2 gap-2"
           onClick={handlePrint}
-          disabled={!totalLabels || tooMany}
+          disabled={!totalLabels || tooMany || Boolean(busy)}
         >
           <Printer size={16} />
           {t('barcode.labels.print', { count: totalLabels })}
@@ -371,9 +462,10 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
             </p>
           ) : null}
           {tooMany ? <Notice title={t('barcode.labels.tooMany', { max: MAX_LABELS_PER_PRINT })} tone="error" /> : null}
+          {actionError ? <Notice title={actionError} tone="error" /> : null}
         </div>
 
-        {/* Layout and preview */}
+        {/* Size, look and preview */}
         <div className="space-y-4">
           <div>
             <label className="label" htmlFor="barcode-label-layout">{t('barcode.labels.size')}</label>
@@ -381,7 +473,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
               id="barcode-label-layout"
               className="input mt-1"
               value={settings.layout}
-              onChange={(event) => setSettings((previous) => ({ ...previous, layout: event.target.value }))}
+              onChange={(event) => updateSettings({ layout: event.target.value })}
             >
               {Object.keys(LABEL_LAYOUTS).map((key) => (
                 <option key={key} value={key}>
@@ -389,7 +481,91 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                 </option>
               ))}
             </select>
+            {settings.layout === 'custom' ? (
+              <div className="mt-2 flex items-center gap-2">
+                {['width', 'height'].map((side, index) => (
+                  <label key={side} className="flex flex-1 items-center gap-1.5 text-sm text-secondary-600 dark:text-slate-300">
+                    {index ? <span aria-hidden="true">×</span> : null}
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      step="1"
+                      min={side === 'width' ? CUSTOM_LIMITS.minWidth : CUSTOM_LIMITS.minHeight}
+                      max={side === 'width' ? CUSTOM_LIMITS.maxWidth : CUSTOM_LIMITS.maxHeight}
+                      className="input h-10"
+                      defaultValue={settings.custom[side]}
+                      key={`${side}-${settings.custom[side]}`}
+                      onBlur={(event) => updateSettings({ custom: { ...settings.custom, [side]: event.target.value } })}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.currentTarget.blur();
+                      }}
+                      aria-label={t(`barcode.labels.custom.${side}`)}
+                    />
+                  </label>
+                ))}
+                <span className="text-sm text-secondary-500">mm</span>
+              </div>
+            ) : null}
+            {isRoll ? (
+              <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.sizeHint')}</p>
+            ) : null}
           </div>
+
+          {isRoll ? (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="label" htmlFor="barcode-label-dpi">{t('barcode.labels.dpi')}</label>
+                <select
+                  id="barcode-label-dpi"
+                  className="input mt-1"
+                  value={settings.dpi}
+                  onChange={(event) => updateSettings({ dpi: Number(event.target.value) })}
+                >
+                  {PRINTER_DPIS.map((dpi) => (
+                    <option key={dpi} value={dpi}>{t(`barcode.labels.dpiOptions.${dpi}`)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <p className="label">{t('barcode.labels.direction')}</p>
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ rotate: !settings.rotate })}
+                  aria-pressed={settings.rotate}
+                  className={`mt-1 flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition ${
+                    settings.rotate
+                      ? 'bg-primary text-white shadow-sm'
+                      : 'bg-white text-secondary-700 ring-1 ring-secondary-200 hover:bg-secondary-50 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700'
+                  }`}
+                >
+                  <RotateCw size={15} />
+                  {t(settings.rotate ? 'barcode.labels.rotated' : 'barcode.labels.rotate')}
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <div>
+            <p className="label">{t('barcode.labels.textSize')}</p>
+            <div className="mt-1 grid grid-cols-3 gap-1 rounded-xl bg-secondary-100/70 p-1 dark:bg-slate-800">
+              {TEXT_SIZE_KEYS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => updateSettings({ textSize: key })}
+                  aria-pressed={settings.textSize === key}
+                  className={`rounded-lg py-1.5 text-sm font-semibold transition ${
+                    settings.textSize === key
+                      ? 'bg-white text-ink shadow-sm dark:bg-slate-950 dark:text-slate-100'
+                      : 'text-secondary-600 hover:text-ink dark:text-slate-300'
+                  }`}
+                >
+                  {t(`barcode.labels.textSizes.${key}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div>
             <p className="label">{t('barcode.labels.showOnLabel')}</p>
             <div className="mt-2 flex flex-wrap gap-3">
@@ -399,24 +575,28 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                     type="checkbox"
                     className="rounded border-secondary-300 text-primary focus:ring-primary"
                     checked={settings.show[key]}
-                    onChange={(event) =>
-                      setSettings((previous) => ({ ...previous, show: { ...previous.show, [key]: event.target.checked } }))
-                    }
+                    onChange={(event) => updateSettings({ show: { ...settings.show, [key]: event.target.checked } })}
                   />
                   {t(`barcode.labels.show.${key}`)}
                 </label>
               ))}
             </div>
           </div>
+
           <div className="rounded-2xl bg-mist/70 p-4 dark:bg-slate-900/50">
             <p className="mb-3 text-xs font-semibold uppercase tracking-[0.15em] text-secondary-500">{t('barcode.labels.preview')}</p>
-            {previewProduct ? (
-              <LabelPreview product={previewProduct} layoutKey={settings.layout} show={settings.show} money={money} t={t} />
-            ) : (
-              <p className="text-center text-sm text-secondary-500">{t('barcode.labels.pickItems')}</p>
-            )}
+            <LabelPreview product={previewProduct} settings={settings} money={money} t={t} />
           </div>
-          <p className="text-xs leading-relaxed text-secondary-500">{t('barcode.labels.printHint')}</p>
+
+          <details className="rounded-2xl border border-secondary-200/80 px-3 py-2.5 text-xs leading-relaxed text-secondary-600 dark:border-slate-800 dark:text-slate-300">
+            <summary className="cursor-pointer font-semibold text-ink dark:text-slate-100">{t('barcode.labels.help.title')}</summary>
+            <ul className="mt-2 list-disc space-y-1.5 pl-4">
+              <li>{t('barcode.labels.help.bluetooth')}</li>
+              <li>{t('barcode.labels.help.sameSize')}</li>
+              <li>{t('barcode.labels.help.desktop')}</li>
+              <li>{t('barcode.labels.help.faint')}</li>
+            </ul>
+          </details>
         </div>
       </div>
     </Dialog>

@@ -25,6 +25,8 @@ import { Dialog } from "../../components/ui/Dialog.tsx";
 import MobileFormStepper from "../../components/form/MobileFormStepper.jsx";
 import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
 import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
+import useRemoteScanner from "../../hooks/useRemoteScanner.js";
+import PhoneScannerButton from "../../components/sales/PhoneScannerButton.jsx";
 import {
   barcodeUnitType,
   buildBarcodeIndex,
@@ -1157,6 +1159,24 @@ export default function QuickPos() {
     { enabled: !checkoutOpen },
   );
 
+  // A phone paired to this PC scans straight into the cart.
+  const remoteScanner = useRemoteScanner({
+    screen: "pos",
+    canAccept: !checkoutOpen,
+    blocked: {
+      tone: "warning",
+      title: t("remoteScan.checkoutOpen"),
+      detail: t("remoteScan.checkoutOpenHint"),
+    },
+    onScan: async (code) => {
+      const outcome = await addScannedCode(code);
+      if (outcome.tone !== "success") {
+        showError(outcome.detail ? `${outcome.title} · ${outcome.detail}` : outcome.title);
+      }
+      return outcome;
+    },
+  });
+
   const updateCartQuantity = (lineKey, nextQuantity) => {
     if (!lineKey) return;
 
@@ -2182,6 +2202,10 @@ export default function QuickPos() {
                     title={t("barcode.scanItemsTitle")}
                     hint={t("barcode.scanItemsHint")}
                     onDetected={addScannedCode}
+                  />
+                  <PhoneScannerButton
+                    remote={remoteScanner}
+                    className="hidden h-12 rounded-2xl px-4 text-xs font-bold md:inline-flex"
                   />
                   {categoryOptions.length > 7 && (
                     <select

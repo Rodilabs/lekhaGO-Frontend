@@ -3,8 +3,12 @@ import {
   buildLabelsDocument,
   isPrintableProduct,
   labelCountFor,
+  labelDpi,
   labelPageCount,
   loadAllProducts,
+  normalizeLabelSettings,
+  planLabelPages,
+  resolveLabelLayout,
 } from './barcodeLabels';
 
 describe('labelCountFor', () => {
@@ -22,41 +26,86 @@ describe('labelCountFor', () => {
   });
 });
 
+const LABEL_ROLL = { kind: 'roll', width: 50, height: 25 };
+
 describe('labelPageCount', () => {
   it('counts one page per label on a roll and 24 per A4 sheet', () => {
     expect(labelPageCount(30, 'roll-50x25')).toBe(30);
     expect(labelPageCount(30, 'a4-3x8')).toBe(2);
     expect(labelPageCount(0, 'a4-3x8')).toBe(0);
+    expect(labelPageCount(30, resolveLabelLayout({ layout: 'a4-3x8' }))).toBe(2);
+  });
+});
+
+describe('label settings', () => {
+  it('falls back to safe values', () => {
+    const settings = normalizeLabelSettings({ layout: 'nope', dpi: 150, textSize: 'huge', custom: { width: 500, height: 'x' } });
+    expect(settings.layout).toBe('roll-50x25');
+    expect(settings.dpi).toBe(203);
+    expect(settings.textSize).toBe('normal');
+    expect(settings.custom).toEqual({ width: 110, height: 30 });
+  });
+
+  it('uses the custom size when chosen', () => {
+    const layout = resolveLabelLayout({ layout: 'custom', custom: { width: 45, height: 22 } });
+    expect(layout).toMatchObject({ kind: 'roll', width: 45, height: 22, key: 'custom' });
+  });
+
+  it('draws A4 sheets finer than label rolls', () => {
+    expect(labelDpi({ layout: 'roll-50x25', dpi: 203 })).toBe(203);
+    expect(labelDpi({ layout: 'roll-50x25', dpi: 300 })).toBe(300);
+    expect(labelDpi({ layout: 'a4-3x8', dpi: 203 })).toBe(300);
+  });
+});
+
+describe('planLabelPages', () => {
+  it('gives each roll label its own page of the exact size, copies included', () => {
+    const pages = planLabelPages([3, 2], LABEL_ROLL);
+    expect(pages).toHaveLength(5);
+    expect(pages[0]).toEqual({ width: 50, height: 25, placements: [{ image: 0, x: 0, y: 0, w: 50, h: 25 }] });
+    expect(pages[4].placements[0].image).toBe(1);
+  });
+
+  it('swaps width and height when rotated', () => {
+    const [page] = planLabelPages([1], LABEL_ROLL, true);
+    expect(page).toMatchObject({ width: 25, height: 50 });
+  });
+
+  it('fills A4 sheets 24 at a time, left to right', () => {
+    const layout = resolveLabelLayout({ layout: 'a4-3x8' });
+    const pages = planLabelPages([30], layout);
+    expect(pages).toHaveLength(2);
+    expect(pages[0].placements).toHaveLength(24);
+    expect(pages[1].placements).toHaveLength(6);
+    expect(pages[0].placements[1]).toMatchObject({ x: 7.2 + 63.5 + 2.5, y: 12.9 });
+    expect(pages[0].placements[3]).toMatchObject({ x: 7.2, y: 12.9 + 33.9 });
   });
 });
 
 describe('buildLabelsDocument', () => {
-  const entries = [
-    { name: 'Brake pad <front>', code: 'ITEM-001', price: 'Rs 1,250.00', count: 3 },
-    { name: 'Tyre', code: '4006381333931', price: '', count: 2 },
-    { name: 'No code', code: '', price: '', count: 4 },
-  ];
-
-  it('repeats each label by its count and skips items without a code', () => {
-    const html = buildLabelsDocument(entries, { layout: 'roll-50x25' });
-    expect(html.match(/class="label"/g)).toHaveLength(5);
-    expect(html).toContain('@page { size: 50mm 25mm; margin: 0; }');
-    expect(html).toContain('Brake pad &lt;front&gt;');
-    expect(html).toContain('Rs 1,250.00');
+  const rendered = (layout, counts, rotate = false) => ({
+    layout,
+    rotate,
+    labels: counts.map((count) => ({ entry: { count } })),
   });
 
-  it('splits an A4 sheet into pages of 24', () => {
-    const many = [{ name: 'Bolt', code: 'BOLT', price: '', count: 30 }];
-    const html = buildLabelsDocument(many, { layout: 'a4-3x8' });
+  it('prints each picture at its true size, one label per page', () => {
+    const html = buildLabelsDocument(rendered(LABEL_ROLL, [3, 2]), ['blob:a', 'blob:b']);
+    expect(html.match(/class="page"/g)).toHaveLength(5);
+    expect(html).toContain('@page { size: 50mm 25mm; margin: 0; }');
+    expect(html).toContain('src="blob:a" alt="" style="width:50mm;height:25mm"');
+  });
+
+  it('turns the page when the labels are rotated', () => {
+    const html = buildLabelsDocument(rendered(LABEL_ROLL, [1], true), ['blob:a']);
+    expect(html).toContain('@page { size: 25mm 50mm; margin: 0; }');
+  });
+
+  it('places labels on A4 sheets', () => {
+    const html = buildLabelsDocument(rendered(resolveLabelLayout({ layout: 'a4-3x8' }), [30]), ['blob:a']);
     expect(html.match(/class="page"/g)).toHaveLength(2);
     expect(html).toContain('size: A4 portrait');
-  });
-
-  it('leaves out the name, price or code when asked', () => {
-    const html = buildLabelsDocument(entries.slice(0, 1), { show: { name: false, price: false, code: true } });
-    expect(html).not.toContain('class="name"');
-    expect(html).not.toContain('class="price"');
-    expect(html).toContain('class="code"');
+    expect(html).toContain('left:7.2mm;top:12.9mm;');
   });
 });
 
