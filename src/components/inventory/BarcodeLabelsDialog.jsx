@@ -65,8 +65,8 @@ function LabelPreview({ product, settings, money, t }) {
       if (!label) return null;
       return {
         src: label.canvas.toDataURL('image/png'),
-        dotsWide: label.canvas.width,
-        dotsHigh: label.canvas.height,
+        dotsWide: Math.round(label.canvas.width / (rendered.pixelScale || 1)),
+        dotsHigh: Math.round(label.canvas.height / (rendered.pixelScale || 1)),
         warnings: label.warnings,
         widthMm: rendered.rotate ? rendered.layout.height : rendered.layout.width,
         heightMm: rendered.rotate ? rendered.layout.width : rendered.layout.height,

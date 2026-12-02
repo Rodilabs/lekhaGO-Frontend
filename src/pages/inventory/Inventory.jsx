@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import PageHeader from "../../components/layout/PageHeader";
 import Notice from "../../components/ui/Notice";
@@ -44,7 +44,12 @@ import ProductDetailDialog from "../../components/inventory/ProductDetailDialog.
 import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
 import BarcodeLabelsDialog from "../../components/inventory/BarcodeLabelsDialog.jsx";
 import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
-import { findProductByBarcode } from "../../lib/inventory/barcode.js";
+import { barcodeKey, findProductByBarcode } from "../../lib/inventory/barcode.js";
+import {
+  generateUniqueItemCode,
+  isDuplicateItemCodeError,
+  resolveNewItemCode,
+} from "../../lib/inventory/itemCode.js";
 import RecipeEditor from "../../components/inventory/RecipeEditor.jsx";
 import { formatDateBoth } from "../../lib/dates/nepaliDate.js";
 import { hasRestaurantAddon } from "../../lib/business/hospitality.js";
@@ -549,6 +554,8 @@ export default function Inventory() {
   }, [businessId, fetchStats]);
   const [isCropperOpen, setIsCropperOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  // The code we filled in. If the person types their own, we do not replace it.
+  const suggestedItemCode = useRef("");
   const [deleteProduct, setDeleteProduct] = useState(null);
   const [deletingProductId, setDeletingProductId] = useState("");
   const [isRestockOpen, setIsRestockOpen] = useState(false);
@@ -985,38 +992,13 @@ export default function Inventory() {
   // `presetCode` is the scanned barcode when an unknown item was scanned.
   const openCreateDialog = (presetCode) => {
     if (!canManageInventory) return;
-    // Generate a unique item code (SKU)
-    // We check existing products to find the highest numeric suffix if they follow a pattern like ITEM-001
-    // Otherwise, we can use a timestamp or a simple increment.
-    const generateItemCode = () => {
-      const prefix = "ITEM-";
-      const existingCodes = products
-        .map((p) => p.sku || "")
-        .filter((sku) => sku.startsWith(prefix));
-
-      if (existingCodes.length === 0) {
-        return `${prefix}001`;
-      }
-
-      const numbers = existingCodes
-        .map((sku) => parseInt(sku.replace(prefix, ""), 10))
-        .filter((num) => !isNaN(num));
-
-      if (numbers.length === 0) {
-        return `${prefix}${String(existingCodes.length + 1).padStart(3, "0")}`;
-      }
-
-      const nextNumber = Math.max(...numbers) + 1;
-      return `${prefix}${String(nextNumber).padStart(3, "0")}`;
-    };
-
+    const scanned = typeof presetCode === "string" ? presetCode.trim() : "";
+    const code = scanned || generateUniqueItemCode(products.map((product) => product.sku));
+    suggestedItemCode.current = scanned ? "" : code;
     setEditingId(null);
     setForm({
       ...makeEmptyItem(),
-      itemCode:
-        typeof presetCode === "string" && presetCode
-          ? presetCode
-          : generateItemCode(),
+      itemCode: code,
       itemType: itemTypeOptions[0]?.value || "goods",
     });
     setIsOpen(true);
@@ -1195,7 +1177,7 @@ export default function Inventory() {
     setStatus({ type: "info", message: "" });
 
     try {
-      const payload = buildProductPayload(form, {
+      let payload = buildProductPayload(form, {
         includePurchasePrice: canManagePurchasePrice,
         includeLotFields: !editingId,
         includeIsActive: !editingId,
@@ -1225,7 +1207,60 @@ export default function Inventory() {
           message: t("inventory.messages.itemUpdated"),
         });
       } else {
-        await api.createProduct(payload);
+        const typedCode = String(payload.sku || "").trim();
+        const stillSuggested = Boolean(
+          suggestedItemCode.current
+          && barcodeKey(typedCode) === barcodeKey(suggestedItemCode.current),
+        );
+        const lookupTaken = async (code) => {
+          try {
+            const found = await api.scanProduct(code);
+            return found?.product || null;
+          } catch (error) {
+            if (error?.unauthorized || error?.inactiveUser || error?.status === 401 || error?.status === 403) {
+              throw error;
+            }
+            return null;
+          }
+        };
+        let resolved = await resolveNewItemCode(typedCode, {
+          taken: products.map((product) => product.sku),
+          suggested: stillSuggested || !typedCode,
+          isTaken: lookupTaken,
+        });
+        if (resolved.conflict) {
+          setStatus({
+            type: "error",
+            message: t("barcode.codeTakenBy", { name: resolved.ownerName || resolved.code }),
+          });
+          return;
+        }
+        payload = { ...payload, sku: resolved.code };
+        if (resolved.replaced) {
+          suggestedItemCode.current = resolved.code;
+          setForm((previous) => ({ ...previous, itemCode: resolved.code }));
+        }
+
+        let created = false;
+        for (let attempt = 0; attempt < 3 && !created; attempt += 1) {
+          try {
+            await api.createProduct(payload);
+            created = true;
+          } catch (error) {
+            const canRetry = attempt < 2
+              && (stillSuggested || !typedCode || resolved.replaced)
+              && isDuplicateItemCodeError(error);
+            if (!canRetry) throw error;
+            resolved = await resolveNewItemCode("", {
+              taken: [...products.map((product) => product.sku), payload.sku],
+              suggested: true,
+              isTaken: lookupTaken,
+            });
+            payload = { ...payload, sku: resolved.code };
+            suggestedItemCode.current = resolved.code;
+            setForm((previous) => ({ ...previous, itemCode: resolved.code }));
+          }
+        }
         invalidateProducts(listParams);
         await fetchProducts(listParams, true);
         fetchStats();
@@ -2376,6 +2411,7 @@ export default function Inventory() {
                           onDetected={fillScannedItemCode}
                         />
                       </div>
+                      <p className="mt-1 text-xs text-secondary-500">{t("inventory.itemCodeHint")}</p>
                     </div>
 
                     {showJewelleryFields ? (

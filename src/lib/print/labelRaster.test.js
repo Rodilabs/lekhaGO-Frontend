@@ -39,8 +39,11 @@ describe('baseFontSizesMm', () => {
   it('grows with the label but stays readable and capped', () => {
     const small = baseFontSizesMm(15);
     const big = baseFontSizesMm(50);
-    expect(small.name).toBeGreaterThanOrEqual(1.7);
-    expect(big.name).toBe(3.4);
-    expect(baseFontSizesMm(25, 1.22).price).toBeGreaterThan(baseFontSizesMm(25).price);
+    const price = baseFontSizesMm(25);
+    expect(small.name).toBeGreaterThanOrEqual(2.1);
+    expect(big.name).toBe(4);
+    // A 25 mm label keeps the price large enough to read at arm's length.
+    expect(price.price).toBeGreaterThanOrEqual(6);
+    expect(baseFontSizesMm(25, 1.22).price).toBeGreaterThan(price.price);
   });
 });
