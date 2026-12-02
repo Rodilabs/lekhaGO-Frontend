@@ -4,7 +4,6 @@
 
 import { canPrintBarcode } from '../inventory/barcodeSvg.js';
 import { cleanBarcode } from '../inventory/barcode.js';
-import { isMobileLike } from './print.js';
 import { TEXT_SIZES, canvasToBits, renderLabelCanvas } from './labelRaster.js';
 import { buildLabelsPdf, safeFileName, setPngDpi } from './labelFiles.js';
 
@@ -39,6 +38,9 @@ export const PRINTER_DPIS = [203, 300];
 export const CUSTOM_LIMITS = { minWidth: 15, maxWidth: 110, minHeight: 10, maxHeight: 150 };
 // Office printers get a finer picture than label printers.
 const SHEET_DPI = 300;
+// Extra pixels per printer dot. The label stays the same size in millimetres;
+// the PNG and the print just have enough pixels that the words survive.
+export const LABEL_PIXEL_SCALE = 3;
 
 export const DEFAULT_LABEL_SETTINGS = {
   layout: DEFAULT_LABEL_LAYOUT,
@@ -149,7 +151,7 @@ function escapeHtml(value) {
 /**
  * Draws one picture per item (copies reuse it). `entries` is a list of
  * `{ name, code, price, count }`. Returns
- * `{ layout, dpi, rotate, labels: [{ entry, canvas, warnings }] }`.
+ * `{ layout, dpi, pixelScale, rotate, labels: [{ entry, canvas, warnings }] }`.
  */
 export function renderLabels(entries, settings) {
   const normalized = normalizeLabelSettings(settings);
@@ -163,12 +165,13 @@ export function renderLabels(entries, settings) {
       const { canvas, warnings } = renderLabelCanvas(entry, layout, {
         dpi,
         rotate,
+        pixelScale: LABEL_PIXEL_SCALE,
         textScale: TEXT_SIZES[normalized.textSize],
         show: normalized.show,
       });
       return { entry, canvas, warnings };
     });
-  return { layout, dpi, rotate, labels };
+  return { layout, dpi, pixelScale: LABEL_PIXEL_SCALE, rotate, labels };
 }
 
 /** Where each label sits on its page, in mm. Pure, so it's easy to test. */
@@ -241,7 +244,7 @@ export async function labelPngFiles(rendered) {
       const seen = used.get(base) || 0;
       used.set(base, seen + 1);
       if (seen) base = `${base}-${seen + 1}`;
-      const bytes = setPngDpi(await canvasToPngBytes(canvas), rendered.dpi);
+      const bytes = setPngDpi(await canvasToPngBytes(canvas), rendered.dpi * (rendered.pixelScale || 1));
       return new File([bytes], `${base}.png`, { type: 'image/png' });
     }),
   );
@@ -255,13 +258,13 @@ export function buildLabelsDocument(rendered, imageUrls, { title = 'Barcode labe
   const { layout } = rendered;
   const pages = planLabelPages(rendered.labels.map((label) => label.entry.count), layout, rendered.rotate);
   const img = (placement) =>
-    `<img class="label" src="${escapeHtml(imageUrls[placement.image])}" alt="" style="width:${placement.w}mm;height:${placement.h}mm">`;
+    `<img class="label" decoding="sync" src="${escapeHtml(imageUrls[placement.image])}" alt="" style="width:${placement.w}mm;height:${placement.h}mm">`;
 
   let pageCss;
   let body;
   if (layout.kind === 'sheet') {
     pageCss = `@page { size: A4 portrait; margin: 0; }
-.page { position: relative; width: 210mm; height: 297mm; overflow: hidden; page-break-after: always; break-after: page; }
+.page { position: relative; width: 210mm; height: 297mm; overflow: visible; page-break-after: always; break-after: page; }
 .page .label { position: absolute; }`;
     body = pages
       .map((page) => `<div class="page">${page.placements
@@ -271,22 +274,34 @@ export function buildLabelsDocument(rendered, imageUrls, { title = 'Barcode labe
   } else {
     const { width, height } = pages[0] || { width: layout.width, height: layout.height };
     pageCss = `@page { size: ${width}mm ${height}mm; margin: 0; }
-.page { width: ${width}mm; height: ${height}mm; overflow: hidden; page-break-after: always; break-after: page; }`;
+html, body { width: ${width}mm; }
+.page { width: ${width}mm; height: ${height}mm; overflow: visible; page-break-after: always; break-after: page; }`;
     body = pages.map((page) => `<div class="page">${img(page.placements[0])}</div>`).join('');
   }
 
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>${escapeHtml(title)}</title><style>
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.label { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+.label { display: block; max-width: none; image-rendering: pixelated; image-rendering: crisp-edges; }
 .page:last-child { page-break-after: auto; break-after: auto; }
-@media screen { body { background: #eee; padding: 12px; } .page { background: #fff; margin: 0 auto 8px; outline: 1px dashed #bbb; } }
+@media screen { body { width: auto; background: #eee; padding: 12px; } .page { background: #fff; margin: 0 auto 8px; outline: 1px dashed #bbb; } }
+@media print {
+  html, body, .page, .label { visibility: visible !important; opacity: 1 !important; }
+  .label { display: block !important; }
+}
 ${pageCss}
 </style></head><body>${body}</body></html>`;
 }
 
+function canvasToPngUrl(canvas) {
+  return canvas.toDataURL('image/png');
+}
+
 function waitAndPrint(targetWindow, cleanup) {
+  let started = false;
   const trigger = () => {
+    if (started || !targetWindow || targetWindow.closed) return;
+    started = true;
     try {
       targetWindow.focus();
       targetWindow.print();
@@ -295,67 +310,114 @@ function waitAndPrint(targetWindow, cleanup) {
     }
   };
   const whenImagesReady = () => {
-    const pending = [...targetWindow.document.images].filter((image) => !image.complete);
+    const images = [...(targetWindow.document?.images || [])];
+    const pending = images.filter((image) => !image.complete);
     Promise.all(pending.map((image) => new Promise((resolve) => {
       image.addEventListener('load', resolve, { once: true });
       image.addEventListener('error', resolve, { once: true });
-    }))).then(() => targetWindow.setTimeout(trigger, 250));
+    }))).then(() => targetWindow.setTimeout(trigger, 300));
   };
   if (targetWindow.document.readyState === 'complete') whenImagesReady();
   else targetWindow.addEventListener('load', whenImagesReady, { once: true });
+  // If the load event never comes, still open the print window.
+  targetWindow.setTimeout(() => {
+    if (!started) whenImagesReady();
+  }, 1200);
 }
 
 /**
- * Opens a window for printing. Phones block windows that aren't opened
- * straight from a tap, so call this first thing in the click handler.
+ * Opens the print window straight from the click. Call this first in the
+ * click handler, before any slow work, or the browser will block it.
+ * A hidden frame on this page prints blank: the app's print rules hide every
+ * direct child of the page, and a see-through frame is not drawn.
  */
 export function openLabelPrintWindow() {
-  if (!isMobileLike()) return null;
   try {
-    return window.open('', '_blank');
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return null;
+    printWindow.document.write('<!doctype html><title>Labels</title><p style="font:14px sans-serif;padding:24px;color:#111">Preparing labels…</p>');
+    printWindow.document.close();
+    return printWindow;
   } catch {
     return null;
   }
 }
 
+/**
+ * Prints on this page when a separate window is blocked. The labels sit in a
+ * block the print rules are allowed to show. An invisible frame is not used.
+ */
+function printLabelsOnThisPage(html) {
+  const styleText = html.match(/<style>([\s\S]*?)<\/style>/)?.[1] || '';
+  const body = html.match(/<body>([\s\S]*?)<\/body>/)?.[1] || '';
+  const pageRule = styleText.match(/@page\s*\{[^}]+\}/)?.[0] || '@page { margin: 0; }';
+  const forcedPage = pageRule
+    .replace('margin: 0', 'margin: 0 !important')
+    .replace(/size:\s*([^;!}]+);/, 'size: $1 !important;');
+  const style = document.createElement('style');
+  style.id = 'barcode-label-page-style';
+  // The rest of the app forces A4. This page size has to win, or a label
+  // sits as a speck on a blank sheet.
+  style.textContent = `${forcedPage}\n@media print { ${styleText} }`;
+  document.head.appendChild(style);
+
+  const host = document.createElement('div');
+  host.className = 'barcode-print-clone';
+  host.innerHTML = body;
+  document.body.classList.add('barcode-printing');
+  document.body.appendChild(host);
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    style.remove();
+    host.remove();
+    document.body.classList.remove('barcode-printing');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.setTimeout(() => {
+    try {
+      window.print();
+    } finally {
+      window.setTimeout(cleanup, 60000);
+    }
+  }, 300);
+}
+
 /** Prints the labels through the browser's print window. */
 export function printLabels(rendered, { title, preOpenedWindow = null } = {}) {
-  // Blob URLs are same-origin, so the print frame or window can show them,
-  // and the picture of an item is held once however many copies print.
-  const urls = rendered.labels.map((label) => {
-    const dataUrl = label.canvas.toDataURL('image/png');
-    const [, base64] = dataUrl.split(',');
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
-  });
-  const release = () => window.setTimeout(() => urls.forEach((url) => URL.revokeObjectURL(url)), 10 * 60 * 1000);
+  // The picture is part of the page (a data URL), so the print window does
+  // not depend on a blob address that some browsers leave blank.
+  // Above this many copies the address is shared, or the page would be huge.
+  const copies = rendered.labels.reduce((sum, label) => sum + (label.entry.count || 0), 0);
+  const dataUrls = rendered.labels.map((label) => canvasToPngUrl(label.canvas));
+  const blobUrls = copies > 80
+    ? dataUrls.map((dataUrl) => {
+      const [, base64] = dataUrl.split(',');
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
+    })
+    : null;
+  const urls = blobUrls || dataUrls;
+  const release = () => {
+    if (!blobUrls) return;
+    window.setTimeout(() => blobUrls.forEach((url) => URL.revokeObjectURL(url)), 10 * 60 * 1000);
+  };
   const html = buildLabelsDocument(rendered, urls, { title });
+  const printWindow = preOpenedWindow && !preOpenedWindow.closed ? preOpenedWindow : null;
 
-  if (preOpenedWindow && !preOpenedWindow.closed) {
-    preOpenedWindow.document.open();
-    preOpenedWindow.document.write(html);
-    preOpenedWindow.document.close();
-    waitAndPrint(preOpenedWindow, release);
+  if (printWindow) {
+    printWindow.document.open();
+    printWindow.document.write(html);
+    printWindow.document.close();
+    waitAndPrint(printWindow, release);
     return;
   }
 
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:-1;opacity:0;pointer-events:none;';
-  document.body.appendChild(iframe);
-  const frameWindow = iframe.contentWindow;
-  if (!frameWindow) {
-    iframe.remove();
-    release();
-    return;
-  }
-  frameWindow.document.open();
-  frameWindow.document.write(html);
-  frameWindow.document.close();
-  waitAndPrint(frameWindow, () => {
-    release();
-    window.setTimeout(() => iframe.remove(), 60000);
-  });
+  release();
+  printLabelsOnThisPage(html);
 }

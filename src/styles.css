@@ -384,6 +384,33 @@ thead th,
   body.thermal-printing > .thermal-print-clone {
     display: block !important;
   }
+
+  /* Barcode labels printed on this page. A hidden frame is omitted by the
+     rule above (`body > *`) and comes out as a blank sheet. */
+  body.barcode-printing > .barcode-print-clone {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  body.barcode-printing > .barcode-print-clone,
+  body.barcode-printing > .barcode-print-clone * {
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+
+  body.barcode-printing > .barcode-print-clone .label {
+    display: block !important;
+    max-width: none !important;
+  }
 }
 
 

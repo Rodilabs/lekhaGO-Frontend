@@ -55,12 +55,17 @@ export function fitBarcode(moduleCount, widthDots, dpi, quietModules = QUIET_MOD
   };
 }
 
-/** Font sizes (mm) for a label of this height, before shrinking to fit. */
+/**
+ * Font sizes (mm) for a label of this height, before shrinking to fit.
+ * The price is the large line — a price-only label was coming out too small
+ * to read next to barcodes from other apps.
+ */
 export function baseFontSizesMm(heightMm, textScale = 1) {
+  const height = Number(heightMm) || 0;
   return {
-    name: Math.min(3.4, Math.max(1.7, heightMm * 0.11)) * textScale,
-    code: Math.min(2.8, Math.max(1.5, heightMm * 0.09)) * textScale,
-    price: Math.min(4.2, Math.max(1.9, heightMm * 0.13)) * textScale,
+    name: Math.min(4, Math.max(2.1, height * 0.13)) * textScale,
+    code: Math.min(3, Math.max(1.8, height * 0.1)) * textScale,
+    price: Math.min(height * 0.34, Math.max(3.6, height * 0.26)) * textScale,
   };
 }
 
@@ -105,8 +110,11 @@ function fitSingleLine(ctx, text, maxWidth, font, startPx, minPx) {
   return px;
 }
 
-/** Turns anti-aliased grey into pure black or white, as the print head will. */
-function toBlackAndWhite(ctx, width, height, threshold = 150) {
+/**
+ * Turns anti-aliased grey into pure black or white, as the print head will.
+ * 170 keeps the body of a letter (a lower cut was turning small text white).
+ */
+function toBlackAndWhite(ctx, width, height, threshold = 170) {
   const image = ctx.getImageData(0, 0, width, height);
   const { data } = image;
   for (let i = 0; i < data.length; i += 4) {
@@ -126,16 +134,34 @@ function createCanvas(width, height) {
   return canvas;
 }
 
+function paintText(ctx, text, x, y, fontPx) {
+  // A light stroke keeps the letter after grey is turned into black or white.
+  // Without it, small text becomes a few grey pixels and disappears.
+  ctx.lineWidth = Math.max(1, Math.round(fontPx * 0.06));
+  ctx.strokeStyle = '#000';
+  ctx.fillStyle = '#000';
+  ctx.lineJoin = 'round';
+  ctx.strokeText(text, x, y);
+  ctx.fillText(text, x, y);
+}
+
 /**
  * Draws one label. `layout` is `{ width, height }` in mm; options:
  * `dpi`, `rotate` (quarter turn for printers that feed sideways),
- * `textScale`, and `show: { name, code, price }`.
+ * `textScale`, `pixelScale` (extra pixels per printer dot, so text stays
+ * readable in a PNG) and `show: { name, code, price }`.
  * Returns `{ canvas, warnings }`; warnings are 'tightBars' or 'noRoomForBars'.
+ * Bar positions stay on the printer's dot grid. Only the picture is finer.
  */
-export function renderLabelCanvas(entry, layout, { dpi = 203, rotate = false, textScale = 1, show = {} } = {}) {
+export function renderLabelCanvas(entry, layout, { dpi = 203, rotate = false, textScale = 1, show = {}, pixelScale = 1 } = {}) {
   const visible = { name: show.name !== false, code: show.code !== false, price: show.price !== false };
-  const width = Math.max(8, mmToDots(layout.width, dpi));
-  const height = Math.max(8, mmToDots(layout.height, dpi));
+  const sharpness = Math.max(1, Math.round(Number(pixelScale) || 1));
+  // Printer dots, then the same layout painted this many pixels per dot.
+  const dot = (mm) => mmToDots(mm, dpi) * sharpness;
+  const widthDots = Math.max(8, mmToDots(layout.width, dpi));
+  const heightDots = Math.max(8, mmToDots(layout.height, dpi));
+  const width = widthDots * sharpness;
+  const height = heightDots * sharpness;
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const warnings = [];
@@ -147,12 +173,12 @@ export function renderLabelCanvas(entry, layout, { dpi = 203, rotate = false, te
 
   // Most label printers can't print right up to the edge, and labels drift a
   // little on the roll, so text keeps clear of the edges.
-  const padX = mmToDots(Math.min(1.6, layout.width * 0.05), dpi);
-  const padTop = mmToDots(Math.min(1.4, layout.height * 0.06), dpi);
-  const padBottom = mmToDots(Math.min(1.2, layout.height * 0.05), dpi);
+  const padX = dot(Math.min(1.6, layout.width * 0.05));
+  const padTop = dot(Math.min(1.4, layout.height * 0.06));
+  const padBottom = dot(Math.min(1.2, layout.height * 0.05));
   const innerWidth = width - padX * 2;
-  const gap = mmToDots(0.6, dpi);
-  const minPx = Math.max(7, mmToDots(1.25, dpi));
+  const gap = dot(0.6);
+  const minPx = Math.max(7 * sharpness, dot(1.25));
 
   const name = visible.name ? String(entry.name || '').trim() : '';
   const code = visible.code ? String(entry.code || '') : '';
@@ -160,12 +186,12 @@ export function renderLabelCanvas(entry, layout, { dpi = 203, rotate = false, te
   const modules = barcodeModules(entry.code);
   const maxNameLines = layout.height < 22 ? 1 : 2;
 
-  // Shrink everything together until the bars get at least ~40% of the label.
+  // Shrink the words until the bars keep about half the label.
   let scale = textScale;
   let plan;
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const sizes = baseFontSizesMm(layout.height, scale);
-    const namePx = Math.max(minPx, mmToDots(sizes.name, dpi));
+    const namePx = Math.max(minPx, dot(sizes.name));
     const nameFont = (px) => `600 ${px}px ${FONT_STACK}`;
     let nameLines = [];
     if (name) {
@@ -179,41 +205,48 @@ export function renderLabelCanvas(entry, layout, { dpi = 203, rotate = false, te
     const priceFont = (px) => `700 ${px}px ${FONT_STACK}`;
     const codeFont = (px) => `600 ${px}px ${MONO_STACK}`;
     if (price) {
-      pricePx = fitSingleLine(ctx, price, innerWidth * (code ? 0.55 : 1), priceFont, Math.max(minPx, mmToDots(sizes.price, dpi)), minPx);
+      pricePx = fitSingleLine(ctx, price, innerWidth * (code ? 0.55 : 1), priceFont, Math.max(minPx, dot(sizes.price)), minPx);
     }
     if (code) {
       ctx.font = priceFont(pricePx || minPx);
-      const priceWidth = price ? ctx.measureText(price).width + mmToDots(1.5, dpi) : 0;
-      codePx = fitSingleLine(ctx, code, innerWidth - priceWidth, codeFont, Math.max(minPx, mmToDots(sizes.code, dpi)), minPx);
+      const priceWidth = price ? ctx.measureText(price).width + dot(1.5) : 0;
+      codePx = fitSingleLine(ctx, code, innerWidth - priceWidth, codeFont, Math.max(minPx, dot(sizes.code)), minPx);
     }
     const footHeight = price || code ? Math.round(Math.max(pricePx, codePx) * 1.08) : 0;
     const barsTop = padTop + nameHeight;
     const barsBottom = height - padBottom - footHeight - (footHeight ? gap : 0);
     plan = { namePx, nameFont, nameLines, pricePx, priceFont, codePx, codeFont, footHeight, barsTop, barsBottom };
     const share = (barsBottom - barsTop) / (height - padTop - padBottom);
-    if (share >= 0.4 || scale <= 0.55) break;
+    if (share >= 0.5 || scale <= 0.55) break;
     scale *= 0.92;
   }
 
   // Name
   ctx.font = plan.nameFont(plan.namePx);
   plan.nameLines.forEach((line, index) => {
-    ctx.fillText(line, padX, padTop + Math.round(index * plan.namePx * 1.12));
+    paintText(ctx, line, padX, padTop + Math.round(index * plan.namePx * 1.12), plan.namePx);
   });
 
-  // Bars: they may use the side padding as quiet zone, never the edge itself.
+  // Bars: measured in printer dots so each bar is a whole number of dots,
+  // then painted at the finer pixel size. They may use the side padding as
+  // quiet zone, never the edge itself.
   const barsHeight = plan.barsBottom - plan.barsTop;
-  if (modules && barsHeight >= mmToDots(3, dpi)) {
-    const sideClear = mmToDots(0.4, dpi);
-    const fit = fitBarcode(modules.length, width - sideClear * 2, dpi);
+  if (modules && barsHeight >= dot(3)) {
+    const sideClearDots = mmToDots(0.4, dpi);
+    const fit = fitBarcode(modules.length, widthDots - sideClearDots * 2, dpi);
     if (fit.tooTight) warnings.push('tightBars');
-    const left = sideClear + fit.left;
+    const left = sideClearDots * sharpness + fit.left * sharpness;
     let index = 0;
     while (index < modules.length) {
       if (modules[index] === '1') {
         let end = index;
         while (modules[end] === '1') end += 1;
-        ctx.fillRect(left + index * fit.moduleDots, plan.barsTop, (end - index) * fit.moduleDots, barsHeight);
+        ctx.fillRect(
+          left + index * fit.moduleDots * sharpness,
+          plan.barsTop,
+          (end - index) * fit.moduleDots * sharpness,
+          barsHeight,
+        );
         index = end;
       } else {
         index += 1;
@@ -229,13 +262,13 @@ export function renderLabelCanvas(entry, layout, { dpi = 203, rotate = false, te
     ctx.font = plan.codeFont(plan.codePx);
     const codeWidth = ctx.measureText(code).width;
     const x = price ? padX : Math.round((width - codeWidth) / 2);
-    ctx.fillText(code, x, footTop + Math.round((plan.footHeight - plan.codePx) / 2));
+    paintText(ctx, code, x, footTop + Math.round((plan.footHeight - plan.codePx) / 2), plan.codePx);
   }
   if (price) {
     ctx.font = plan.priceFont(plan.pricePx);
     const priceWidth = ctx.measureText(price).width;
     const x = code ? width - padX - priceWidth : Math.round((width - priceWidth) / 2);
-    ctx.fillText(price, x, footTop + Math.round((plan.footHeight - plan.pricePx) / 2));
+    paintText(ctx, price, x, footTop + Math.round((plan.footHeight - plan.pricePx) / 2), plan.pricePx);
   }
 
   toBlackAndWhite(ctx, width, height);
@@ -243,6 +276,7 @@ export function renderLabelCanvas(entry, layout, { dpi = 203, rotate = false, te
   if (!rotate) return { canvas, warnings };
   const turned = createCanvas(height, width);
   const turnedCtx = turned.getContext('2d');
+  turnedCtx.imageSmoothingEnabled = false;
   turnedCtx.translate(height, 0);
   turnedCtx.rotate(Math.PI / 2);
   turnedCtx.drawImage(canvas, 0, 0);
