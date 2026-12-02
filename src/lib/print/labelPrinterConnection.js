@@ -6,6 +6,17 @@
 // Works in Chrome and Edge on computers and Android. Safari and Firefox do not
 // offer these, so the dialog falls back to the print window, PDF or picture.
 
+import {
+  LPAPI_COMMANDS,
+  LPAPI_PREPARE,
+  LPAPI_STATUS,
+  isDetongPrinter,
+  lpapiFrame,
+  lpapiNumber,
+  lpapiQuery,
+  parseLpapiReplies,
+} from './labelPrinterCommands.js';
+
 const SAVED_KEY = 'mms_label_printer';
 
 // Bluetooth services that cheap printers use to take print data.
@@ -71,7 +82,8 @@ function findUsbOut(device) {
     .map((iface) => {
       const alternate = iface.alternate || iface.alternates?.[0];
       const out = alternate?.endpoints?.find((endpoint) => endpoint.direction === 'out' && endpoint.type === 'bulk');
-      return out ? { iface, alternate, out } : null;
+      const input = alternate?.endpoints?.find((endpoint) => endpoint.direction === 'in' && endpoint.type === 'bulk');
+      return out ? { iface, alternate, out, input } : null;
     })
     .filter(Boolean);
   // A printer-class interface first, then anything with a bulk out.
@@ -90,16 +102,27 @@ async function openUsb(device) {
     throw printerError('usbBusy', error);
   }
   const endpoint = target.out.endpointNumber;
+  const baseInfo = { type: 'usb', vendorId: device.vendorId };
+  // DeTong printers lose data that arrives in big bursts: small pieces with a
+  // short pause, as their own drivers send. Others take big transfers.
+  const detong = isDetongPrinter(baseInfo);
+  const chunk = detong ? 512 : 16 * 1024;
+  const chunkPauseMs = detong ? 15 : 0;
+  const talk = detong ? detongTalker(device, endpoint, target.input?.endpointNumber) : null;
+  const facts = talk ? await talk.facts() : {};
   return {
     type: 'usb',
     name: device.productName || 'USB printer',
     async write(bytes) {
-      const chunk = 16 * 1024;
       for (let offset = 0; offset < bytes.length; offset += chunk) {
         const result = await device.transferOut(endpoint, bytes.subarray(offset, offset + chunk));
         if (result.status !== 'ok') throw printerError('sendFailed');
+        if (chunkPauseMs) await wait(chunkPauseMs);
       }
     },
+    // DeTong only: the exchange their SDK does before printing. Throws when
+    // the printer says it can't print (no paper, cover open…).
+    ...(talk ? { prepare: () => talk.prepare(), check: () => talk.check() } : {}),
     async close() {
       try {
         await device.releaseInterface(target.iface.interfaceNumber);
@@ -114,6 +137,88 @@ async function openUsb(device) {
       vendorId: device.vendorId,
       productId: device.productId,
       serialNumber: device.serialNumber || '',
+      ...(facts.headDots ? { headDots: facts.headDots } : {}),
+      ...(facts.dpi ? { dpi: facts.dpi } : {}),
+    },
+  };
+}
+
+/**
+ * Talks with a DeTong printer in its own LPAPI over USB: asks questions and
+ * reads the answers. Never waits more than a moment for a reply.
+ */
+function detongTalker(device, outEndpoint, inEndpoint) {
+  let pendingRead = null;
+  let buffered = [];
+
+  const send = (bytes) => device.transferOut(outEndpoint, bytes);
+
+  // One read is kept open across tries, so a late answer is never lost.
+  async function readReplies(timeoutMs) {
+    if (!inEndpoint) return [];
+    if (!pendingRead) pendingRead = device.transferIn(inEndpoint, 512).catch(() => null);
+    const result = await Promise.race([pendingRead, wait(timeoutMs).then(() => 'timeout')]);
+    if (result === 'timeout') return [];
+    pendingRead = null;
+    if (!result || result.status !== 'ok' || !result.data) return [];
+    const bytes = new Uint8Array(result.data.buffer, result.data.byteOffset, result.data.byteLength);
+    return parseLpapiReplies(bytes);
+  }
+
+  async function ask(command, data = [], timeoutMs = 1200) {
+    try {
+      await send(data.length ? lpapiFrame(command, data) : lpapiQuery(command));
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const hit = buffered.find((reply) => reply.command === command);
+        if (hit) {
+          buffered = buffered.filter((reply) => reply !== hit);
+          return hit.data;
+        }
+        buffered.push(...(await readReplies(Math.max(50, deadline - Date.now()))));
+      }
+    } catch {
+      // No answer: the caller decides what to assume.
+    }
+    return null;
+  }
+
+  async function status() {
+    const reply = await ask(LPAPI_COMMANDS.printable);
+    if (!reply?.length) return { code: null, ok: true, answered: false };
+    const code = reply[0];
+    return { code, ok: !LPAPI_STATUS[code] && code < 32, problem: LPAPI_STATUS[code] || (code >= 32 ? 'notReady' : ''), answered: true };
+  }
+
+  return {
+    async facts() {
+      const width = await ask(LPAPI_COMMANDS.headWidth);
+      const dpi = await ask(LPAPI_COMMANDS.dpi);
+      const headDots = width?.length ? lpapiNumber(width, 2) : 0;
+      const dotsPerInch = dpi?.length ? lpapiNumber(dpi, 2) : 0;
+      return {
+        headDots: headDots >= 96 && headDots <= 2400 ? headDots : 0,
+        dpi: dotsPerInch >= 100 && dotsPerInch <= 600 ? dotsPerInch : 0,
+      };
+    },
+    async prepare() {
+      for (const [command, data] of LPAPI_PREPARE) {
+        await send(lpapiFrame(command, data));
+        await wait(20);
+      }
+      const state = await status();
+      if (!state.ok) throw printerError(state.problem || 'notReady');
+      return state;
+    },
+    async check() {
+      const facts = await this.facts();
+      const version = await ask(LPAPI_COMMANDS.softwareVersion);
+      const state = await status();
+      return {
+        ...facts,
+        version: version?.length ? new TextDecoder().decode(version).replace(/[^\x20-\x7e]/g, '').trim() : '',
+        status: state,
+      };
     },
   };
 }
@@ -275,10 +380,11 @@ export async function forgetLabelPrinter(connection) {
  * list of `{ bytes, pauseMs }` pieces, sent in order with a wait after each
  * so a slow printer keeps up. `onProgress(sent, total)` is told after each.
  */
-export async function sendToLabelPrinter(connection, job, { onProgress } = {}) {
+export async function sendToLabelPrinter(connection, job, { onProgress, prepare = false } = {}) {
   if (!connection) throw printerError('notConnected');
   const pieces = job instanceof Uint8Array ? [{ bytes: job, pauseMs: 0 }] : job;
   try {
+    if (prepare && connection.prepare) await connection.prepare();
     for (let index = 0; index < pieces.length; index += 1) {
       const { bytes, pauseMs } = pieces[index];
       await connection.write(bytes);
