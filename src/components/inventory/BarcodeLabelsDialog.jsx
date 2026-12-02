@@ -45,6 +45,7 @@ import {
   PRINTER_LANGUAGES,
   PRINT_DARKNESS,
   buildPrinterJobPieces,
+  headDotsForPrinter,
   languageForPrinter,
   normalizePrinterOptions,
 } from '@/lib/print/labelPrinterCommands';
@@ -183,7 +184,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
   const setActivePrinter = (connection) => {
     sharedPrinter = connection;
     setPrinter(connection);
-    // Some printers only understand one language (DeTong's LD0801 needs ESC/POS).
+    // Some printers only understand one language (DeTong's LD0801 speaks its own LPAPI).
     const language = languageForPrinter(connection?.info);
     if (language) updatePrinterOptions({ language });
   };
@@ -340,6 +341,21 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
     }
   };
 
+  // Asks a DeTong printer what it is and whether it's ready, and shows the answer.
+  const [printerReport, setPrinterReport] = useState(null);
+  const handleCheckPrinter = async () => {
+    setActionError('');
+    setPrinterReport(null);
+    setPrinterBusy('check');
+    try {
+      setPrinterReport(await sharedPrinter.check());
+    } catch (error) {
+      setActionError(printerErrorText(error));
+    } finally {
+      setPrinterBusy('');
+    }
+  };
+
   const handleDisconnect = async () => {
     setSentMessage('');
     const connection = sharedPrinter;
@@ -355,8 +371,12 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
     // Let the spinner show before the drawing work starts.
     await new Promise((resolve) => window.setTimeout(resolve, 30));
     try {
-      const pieces = buildPrinterJobPieces(renderSelected(), printerOptions);
+      const pieces = buildPrinterJobPieces(renderSelected(), printerOptions, {
+        headDots: headDotsForPrinter(sharedPrinter?.info),
+      });
       await sendToLabelPrinter(sharedPrinter, pieces, {
+        // DeTong printers get the same short exchange their own app sends first.
+        prepare: printerOptions.language === 'lpapi',
         onProgress: (sent, total) => setSendProgress(total > 2 ? Math.round((sent / total) * 100) : null),
       });
       setSentMessage(t('barcode.labels.printer.sent', { count: totalLabels, name: sharedPrinter?.name || '' }));
@@ -642,6 +662,38 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                   </button>
                 </div>
                 <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.connectedHint')}</p>
+                {printer.check ? (
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      className="btn-ghost h-8 px-2 text-xs"
+                      onClick={handleCheckPrinter}
+                      disabled={Boolean(printerBusy)}
+                    >
+                      {printerBusy === 'check' ? t('barcode.labels.printer.checking') : t('barcode.labels.printer.check')}
+                    </button>
+                    {printerReport ? (
+                      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-xl bg-mist/70 p-2.5 text-xs dark:bg-slate-900/50">
+                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.status')}</dt>
+                        <dd className={`font-semibold ${printerReport.status?.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
+                          {printerReport.status?.answered
+                            ? printerReport.status.ok
+                              ? t('barcode.labels.printer.report.ready', { code: printerReport.status.code })
+                              : printerErrorText({ code: printerReport.status.problem })
+                            : t('barcode.labels.printer.report.noAnswer')}
+                        </dd>
+                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.head')}</dt>
+                        <dd className="font-semibold">{printerReport.headDots ? `${printerReport.headDots} dots` : '—'}</dd>
+                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.dpi')}</dt>
+                        <dd className="font-semibold">{printerReport.dpi || '—'}</dd>
+                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.version')}</dt>
+                        <dd className="font-semibold">{printerReport.version || '—'}</dd>
+                        <dt className="text-secondary-500">USB</dt>
+                        <dd className="font-mono">{[printer.info?.vendorId, printer.info?.productId].map((n) => Number(n || 0).toString(16).padStart(4, '0')).join(':')}</dd>
+                      </dl>
+                    ) : null}
+                  </div>
+                ) : null}
                 <details className="mt-2 text-sm">
                   <summary className="cursor-pointer text-xs font-semibold text-secondary-600 dark:text-slate-300">
                     {t('barcode.labels.printer.settings')}
