@@ -263,6 +263,9 @@ export default function QuickPos() {
   const [status, setStatus] = useState({ type: "info", message: "" });
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
+  // "all": every product. "selected": only items already in the cart, which
+  // is where a barcode scan switches to. Typing in search still finds anything.
+  const [productView, setProductView] = useState("all");
   const [cart, setCart] = useState([]);
   const [deletedItemIds, setDeletedItemIds] = useState([]);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -677,8 +680,24 @@ export default function QuickPos() {
     return Object.fromEntries(entries);
   }, [products]);
 
+  // Products in the cart, in the order they were first added.
+  const selectedProducts = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    cart.forEach((item) => {
+      const id = String(item.productId);
+      if (seen.has(id)) return;
+      seen.add(id);
+      const product = productsById[id];
+      if (product) list.push(product);
+    });
+    return list;
+  }, [cart, productsById]);
+
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
+
+    if (productView === "selected" && !query) return selectedProducts;
 
     return products.filter((product) => {
       const matchesCategory =
@@ -699,13 +718,14 @@ export default function QuickPos() {
 
       return searchText.includes(query);
     });
-  }, [products, search, selectedCategory]);
+  }, [products, productView, search, selectedCategory, selectedProducts]);
+  const showingSelectedOnly = productView === "selected" && !search.trim();
 
   useEffect(() => {
     setVisibleProductCount(
       isMobile ? MOBILE_PRODUCT_PAGE_SIZE : filteredProducts.length,
     );
-  }, [filteredProducts.length, isMobile, search, selectedCategory]);
+  }, [filteredProducts.length, isMobile, search, selectedCategory, productView]);
 
   const visibleProducts = useMemo(
     () =>
@@ -1133,6 +1153,8 @@ export default function QuickPos() {
     }
 
     addProductToCart(product, lineUnit);
+    // After a scan, show only what is being sold.
+    setProductView("selected");
     return {
       tone: "success",
       title: product.name,
@@ -1824,7 +1846,7 @@ export default function QuickPos() {
               )}
               {canViewSales ? (
                 <Link
-                  className="btn-ghost h-11 justify-center rounded-[18px]"
+                  className="btn-primary h-11 justify-center rounded-[18px]"
                   to="/app/sales"
                 >
                   {t("quickPos.detailedSales")}
@@ -2094,7 +2116,7 @@ export default function QuickPos() {
 
             {canViewSales ? (
               <Link
-                className="btn-ghost h-11 justify-center rounded-[18px]"
+                className="btn-primary h-11 justify-center rounded-[18px]"
                 to="/app/sales"
               >
                 {t("quickPos.detailedSales")}
@@ -2212,9 +2234,10 @@ export default function QuickPos() {
                       id="quick-pos-category"
                       className="input h-12 rounded-2xl bg-mist px-3 text-xs font-bold text-ink-light focus:bg-white border-secondary-200 max-w-[150px] truncate"
                       value={selectedCategory}
-                      onChange={(event) =>
-                        setSelectedCategory(event.target.value)
-                      }
+                      onChange={(event) => {
+                        setSelectedCategory(event.target.value);
+                        setProductView("all");
+                      }}
                     >
                       {categoryOptions.map((category) => (
                         <option key={category} value={category}>
@@ -2237,8 +2260,40 @@ export default function QuickPos() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <div
+                  role="group"
+                  aria-label={t("quickPos.productViewLabel")}
+                  className="mr-1 inline-flex overflow-hidden rounded-xl border border-secondary-200 bg-white"
+                >
+                  {[
+                    { key: "all", label: t("quickPos.showAllProducts") },
+                    {
+                      key: "selected",
+                      label: `${t("quickPos.showSelectedProducts")} (${selectedProducts.length})`,
+                    },
+                  ].map((option) => {
+                    const active = productView === option.key;
+                    return (
+                      <button
+                        key={option.key}
+                        id={`quick-pos-view-${option.key}`}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setProductView(option.key)}
+                        className={`px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                          active
+                            ? "bg-primary/10 text-primary"
+                            : "text-secondary-700 hover:bg-mist"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 {quickCategoryOptions.map((category) => {
-                  const isActive = category === selectedCategory;
+                  const isActive =
+                    !showingSelectedOnly && category === selectedCategory;
                   const label =
                     category === "all" ? t("quickPos.allCategories") : category;
 
@@ -2246,7 +2301,10 @@ export default function QuickPos() {
                     <button
                       key={category}
                       type="button"
-                      onClick={() => setSelectedCategory(category)}
+                      onClick={() => {
+                        setSelectedCategory(category);
+                        setProductView("all");
+                      }}
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
                         isActive
                           ? "bg-primary text-white shadow-sm"
@@ -2269,11 +2327,24 @@ export default function QuickPos() {
             <div className="rounded-[32px] border border-dashed border-secondary-200 bg-white/70 px-5 py-12 text-center">
               <Package2 className="mx-auto text-secondary-300" size={34} />
               <p className="mt-4 text-lg font-semibold text-ink-light">
-                {t("quickPos.noProducts")}
+                {showingSelectedOnly
+                  ? t("quickPos.noSelectedProducts")
+                  : t("quickPos.noProducts")}
               </p>
               <p className="mt-2 text-sm text-secondary-500">
-                {t("quickPos.noProductsHint")}
+                {showingSelectedOnly
+                  ? t("quickPos.noSelectedProductsHint")
+                  : t("quickPos.noProductsHint")}
               </p>
+              {showingSelectedOnly ? (
+                <button
+                  type="button"
+                  className="btn-secondary mt-4 h-10 rounded-2xl px-4 text-xs font-bold"
+                  onClick={() => setProductView("all")}
+                >
+                  {t("quickPos.showAllProducts")}
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="pb-2">
