@@ -969,6 +969,14 @@ export const api = {
    * `{ product, matchedBy, unitType }`, or null when no product has it.
    */
   scanProduct: (code) => scanProductByCode(code),
+  // Server-made item code. `format` is "item" (short code) or "ean13".
+  // Needs the barcodes=manage permission; otherwise the server answers 403.
+  nextProductCode: (format = "item") =>
+    request(
+      "/api/products/codes/next",
+      { method: "POST", body: JSON.stringify({ format }) },
+      { cache: { enabled: false } },
+    ),
   lookupProducts: (params = {}) =>
     collectionRequest(
       "/api/products/lookup",

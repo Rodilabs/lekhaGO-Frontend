@@ -23,6 +23,8 @@ import { api, clearApiCache } from './api';
 import {
   getFeatureAccessLevel as getFeatureAccessLevelFromAccessControl,
   getSubscriptionFeatureKey,
+  getPermissionKeyForFeature,
+  isOwnerOnlyPermissionKey,
   normalizeAccessControl,
 } from './accessControl';
 import { normalizeSessionPayload } from './session';
@@ -352,6 +354,12 @@ export function AuthProvider({ children }) {
     // Staff management must stay hidden for staff users unless the backend
     // explicitly grants access through accessControl.permissions.staff.
     if (featureKey === 'staff' && role === 'staff') {
+      return 'none';
+    }
+
+    // Owner-only permissions (barcode generator) are off for staff unless an
+    // owner turned them on, which always comes through accessControl.
+    if (role === 'staff' && isOwnerOnlyPermissionKey(getPermissionKeyForFeature(featureKey) || featureKey)) {
       return 'none';
     }
 
