@@ -1,5 +1,7 @@
 import {
+  clearOwnerOnlyPermissions,
   enforcePermissionDependencies,
+  getOwnerOnlyPermissionKeys,
   normalizeAccessLevel,
   normalizePermissionMap,
 } from '../accessControl';
@@ -57,8 +59,12 @@ export function normalizeStaffMeta(meta) {
         key: String(feature.key),
         label: pickString(feature.label, feature.key),
         description: pickString(feature.description),
+        ownerOnly: feature.ownerOnly === true,
       }))
     : [];
+  // Owner-only permissions never come from a preset: they stay None until an
+  // owner picks them for that person.
+  const ownerOnlyKeys = getOwnerOnlyPermissionKeys(features);
   const categories = Array.isArray(source.categories)
     ? source.categories
       .filter((category) => category?.key)
@@ -66,12 +72,16 @@ export function normalizeStaffMeta(meta) {
         key: String(category.key),
         label: pickString(category.label, category.key),
         description: pickString(category.description),
-        defaultPermissions: normalizePermissionMap(category.defaultPermissions),
+        defaultPermissions: clearOwnerOnlyPermissions(
+          normalizePermissionMap(category.defaultPermissions),
+          ownerOnlyKeys,
+        ),
       }))
     : [];
   const defaults = asObject(source.defaults) || {};
 
   return {
+    ownerOnlyKeys,
     accessLevels: accessLevels.length ? accessLevels : [{ key: 'none' }, { key: 'view' }, { key: 'manage' }],
     features,
     categories,

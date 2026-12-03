@@ -87,3 +87,16 @@ export function isDuplicateItemCodeError(error) {
   if (status === 409) return true;
   return /sku|code|barcode|item/.test(text);
 }
+
+/**
+ * Why POST /api/products/codes/next was refused, or null when it was not a 403.
+ * "featureDisabled": the Inventory menu is switched off for this client.
+ * "noAccess": this person lacks Barcode generator (manage) access.
+ */
+export function codeGeneratorDenial(error) {
+  if (Number(error?.status) !== 403) return null;
+  const payload = error?.payload && typeof error.payload === 'object' ? error.payload : {};
+  const code = String(payload.code || payload.errorCode || '').toUpperCase();
+  if (code === 'FEATURE_DISABLED') return 'featureDisabled';
+  return 'noAccess';
+}

@@ -29,7 +29,9 @@ import PageHeader from "../layout/PageHeader";
 import {
   applyPermissionChange,
   buildEmptyPermissionMap,
+  canGrantOwnerOnlyPermissions,
   enforcePermissionDependencies,
+  getOwnerOnlyPermissionKeys,
   getPermissionKeyForFeature,
   getRequiredPartiesAccessLevel,
   getManagedFeatureKeys,
@@ -37,6 +39,7 @@ import {
   groupStaffPermissionUiFeatures,
   hasInventoryDependentAccess,
   normalizePermissionMap,
+  omitOwnerOnlyPermissions,
   omitStudentPermissions,
 } from "../../lib/accessControl";
 import { hasStudentsAddon } from "../../lib/students/access";
@@ -325,6 +328,7 @@ function PermissionSelector({
   disabled,
   disabledLevels = [],
   hideLevels = [],
+  labelFor,
   onChange,
   t,
 }) {
@@ -353,7 +357,7 @@ function PermissionSelector({
                 : "text-secondary-700 hover:bg-white dark:text-secondary-300 dark:hover:bg-slate-800"
             } disabled:cursor-not-allowed disabled:opacity-60`}
           >
-            {t(`staffManagement.permissionLevels.${level.key}`)}
+            {labelFor?.(level.key) || t(`staffManagement.permissionLevels.${level.key}`)}
           </button>
         );
       })}
@@ -374,6 +378,7 @@ function StaffFormDialog({
   onSubmit,
   onFieldChange,
   onPermissionChange,
+  canGrantOwnerOnly = false,
   t,
 }) {
   const [activeTab, setActiveTab] = useState("general");
@@ -400,6 +405,10 @@ function StaffFormDialog({
     }),
     [meta.features, includeCafeModules, includeHotelModules, includeStudentModules],
   );
+  const ownerOnlyKeys = useMemo(
+    () => new Set(getOwnerOnlyPermissionKeys(meta.features)),
+    [meta.features],
+  );
   // Tutor preset: attendance only. Uses the server's preset when it sends one.
   const applyTutorPreset = () => {
     const serverPreset = (meta.categories || []).find((category) => category.key === "tutor");
@@ -407,6 +416,8 @@ function StaffFormDialog({
       || normalizePermissionMap({ studentAttendance: "manage", attendance: "manage" });
     getManagedFeatureKeys().forEach((key) => {
       if (key === "analytics") return;
+      // A preset never turns on, or clears, an owner-only permission.
+      if (ownerOnlyKeys.has(key)) return;
       onPermissionChange(key, preset[key] || "none");
     });
   };
@@ -924,6 +935,11 @@ function StaffFormDialog({
                                 feature.key;
                               const isInventory = permissionKey === "inventory";
                               const isParties = permissionKey === "parties";
+                              const isOwnerOnly =
+                                feature.ownerOnly === true ||
+                                ownerOnlyKeys.has(permissionKey);
+                              const ownerOnlyLocked =
+                                isOwnerOnly && !canGrantOwnerOnly;
                               const labelKey = `staffManagement.permissionFeatures.${permissionKey}`;
                               const translatedLabel = t(labelKey);
                               const featureLabel =
@@ -969,6 +985,11 @@ function StaffFormDialog({
                                       <p className="mt-1 text-xs leading-5 text-secondary-500">
                                         {featureHint}
                                       </p>
+                                      {ownerOnlyLocked && !readOnly ? (
+                                        <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                                          {t("staffManagement.ownerOnlyLocked")}
+                                        </p>
+                                      ) : null}
                                     </div>
                                     <div className="w-full">
                                       <PermissionSelector
@@ -977,8 +998,13 @@ function StaffFormDialog({
                                           "none"
                                         }
                                         levels={levels}
-                                        disabled={readOnly}
+                                        disabled={readOnly || ownerOnlyLocked}
                                         hideLevels={hideLevels}
+                                        labelFor={(levelKey) => {
+                                          const key = `staffManagement.permissionLevelsByFeature.${permissionKey}.${levelKey}`;
+                                          const label = t(key);
+                                          return label !== key ? label : "";
+                                        }}
                                         onChange={(value) =>
                                           onPermissionChange(
                                             permissionKey,
@@ -1075,8 +1101,11 @@ function StaffFormDialog({
 
 export default function StaffManagement({ businessId }) {
   const { t } = useI18n();
-  const { canManageFeature, canViewFeature, subscription } = useAuth();
+  const { canManageFeature, canViewFeature, subscription, role } = useAuth();
   const { businessProfile } = useBusinessSettings();
+  // Only an owner (or platform admin) can change owner-only permissions such
+  // as the barcode generator. A staff manager sees them read-only.
+  const canGrantOwnerOnly = canGrantOwnerOnlyPermissions(role);
   const studentsAddonEnabled = hasStudentsAddon(businessProfile);
   const canManageStaff = canManageFeature("staff");
   const canViewStaff = canViewFeature("staff");
@@ -1282,6 +1311,8 @@ export default function StaffManagement({ businessId }) {
   };
 
   const handlePermissionChange = (featureKey, level) => {
+    const ownerOnlyKeys = getOwnerOnlyPermissionKeys(meta.features);
+    if (!canGrantOwnerOnly && ownerOnlyKeys.includes(featureKey)) return;
     setForm((current) => ({
       ...current,
       permissions: applyPermissionChange(
@@ -1299,9 +1330,17 @@ export default function StaffManagement({ businessId }) {
 
     const enforcedPermissions = enforcePermissionDependencies(form.permissions);
     // Shops without the students add-on keep sending exactly what they sent before.
-    const finalPermissions = studentsAddonEnabled
+    const withAddons = studentsAddonEnabled
       ? enforcedPermissions
       : omitStudentPermissions(enforcedPermissions);
+    // A staff manager cannot change owner-only permissions; leave them out so
+    // the server keeps what the owner set.
+    const finalPermissions = canGrantOwnerOnly
+      ? withAddons
+      : omitOwnerOnlyPermissions(
+        withAddons,
+        getOwnerOnlyPermissionKeys(meta.features),
+      );
 
     const payload = {
       name: form.name.trim(),
@@ -1858,6 +1897,7 @@ export default function StaffManagement({ businessId }) {
         onSubmit={handleSubmit}
         onFieldChange={handleFieldChange}
         onPermissionChange={handlePermissionChange}
+        canGrantOwnerOnly={canGrantOwnerOnly}
         t={t}
       />
 
