@@ -234,17 +234,18 @@ thead th,
   border-collapse: collapse;
 }
 .party-statement-col-date {
-  width: 13%;
+  width: 12%;
 }
 .party-statement-col-details {
-  width: 26%;
+  width: 24%;
 }
 .party-statement-col-note {
-  width: 25%;
+  width: 19%;
 }
 .party-statement-col-money {
-  width: 12%;
+  width: 15%;
   white-space: nowrap;
+  min-width: 0;
 }
 .party-statement-sheet .party-statement-table th,
 .party-statement-sheet .party-statement-table td {
@@ -252,12 +253,21 @@ thead th,
   padding-bottom: 6px;
   vertical-align: top;
   overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
 }
 .party-statement-sheet .party-statement-col-date,
 .party-statement-sheet .party-statement-col-money,
 .party-statement-table .party-statement-col-money {
   overflow-wrap: normal;
   word-break: keep-all;
+  overflow: hidden;
+}
+.party-statement-sheet .party-statement-col-money > span,
+.party-statement-table .party-statement-col-money > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .print-template {
