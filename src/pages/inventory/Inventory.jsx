@@ -52,96 +52,29 @@ import {
   resolveNewItemCode,
 } from "../../lib/inventory/itemCode.js";
 import RecipeEditor from "../../components/inventory/RecipeEditor.jsx";
+import ProductPhotosField from "../../components/inventory/ProductPhotosField.jsx";
+import OnlineStoreSection from "../../components/inventory/OnlineStoreSection.jsx";
+import VariantsEditor from "../../components/inventory/VariantsEditor.jsx";
+import {
+  MAX_PRODUCT_IMAGES,
+  buildOnlineFields,
+  isOnlineSellingEnabled,
+  makeEmptyOnline,
+  makeVariantRow,
+  optionNamesFromVariants,
+  productToOnline,
+  validateVariantDraft,
+  variantLabel,
+} from "../../lib/inventory/onlineProduct.js";
+import { saveVariantRows } from "../../lib/inventory/variantSave.js";
+import {
+  buildProductPayload,
+  makeEmptyItem,
+  parseNumber,
+  toDateInputValue,
+} from "../../lib/inventory/productPayload.js";
 import { formatDateBoth } from "../../lib/dates/nepaliDate.js";
 import { hasRestaurantAddon } from "../../lib/business/hospitality.js";
-
-const makeEmptyItem = () => ({
-  name: "",
-  companyName: "",
-  categoryId: "",
-  unitId: "",
-  itemCode: "",
-  itemType: "goods",
-  metalType: "",
-  purity: "",
-  openingStock: "",
-  primaryUnit: "",
-  secondaryUnit: "",
-  conversionRate: "0",
-  salePrice: "0",
-  purchasePrice: "0",
-  secondarySalePrice: "0",
-  mrpPrice: "0",
-  wholesalePrice: "0",
-  minWholesaleQuantity: "",
-  lowStockAlert: true,
-  imageUrl: "",
-  expiryDate: "",
-  batchNumber: "",
-  stockMode: "self",
-});
-
-const parseNumber = (value) => {
-  const cleaned = String(value ?? "")
-    .replace(/,/g, "")
-    .replace(/[^0-9.-]/g, "")
-    .trim();
-  if (!cleaned) return 0;
-  const parsed = Number(cleaned);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
-
-const toDateInputValue = (value) => {
-  if (!value) return "";
-  const match = String(value).match(/^\d{4}-\d{2}-\d{2}/);
-  return match ? match[0] : "";
-};
-
-const buildProductPayload = (
-  form,
-  {
-    includePurchasePrice = true,
-    includeLotFields = true,
-    includeIsActive = false,
-    includeStockMode = false,
-  } = {},
-) => ({
-  name: form.name,
-  companyName: String(form.companyName || "").trim() || null,
-  sku: form.itemCode.trim(),
-  itemType: form.itemType,
-  metalType: form.metalType,
-  purity: form.purity,
-  ...(form.categoryId ? { categoryId: form.categoryId } : {}),
-  unitId: form.unitId || null,
-  primaryUnit: form.primaryUnit,
-  secondaryUnit: form.secondaryUnit,
-  conversionRate: parseNumber(form.conversionRate),
-  salePrice: parseNumber(form.salePrice),
-  ...(includePurchasePrice
-    ? { purchasePrice: parseNumber(form.purchasePrice) }
-    : {}),
-  secondarySalePrice: parseNumber(form.secondarySalePrice),
-  mrpPrice: parseNumber(form.mrpPrice),
-  wholesalePrice: parseNumber(form.wholesalePrice),
-  minWholesaleQuantity: parseNumber(form.minWholesaleQuantity),
-  openingStock: parseNumber(form.openingStock),
-  lowStockAlert: form.lowStockAlert,
-  imageUrl: form.imageUrl || null,
-  // Old backends default missing isActive to false — always send true on create.
-  ...(includeIsActive ? { isActive: true } : {}),
-  ...(includeStockMode && form.stockMode
-    ? { stockMode: form.stockMode }
-    : {}),
-  ...(includeLotFields
-    ? {
-        expiryDate: form.expiryDate || null,
-        ...(form.batchNumber
-          ? { batchNumber: String(form.batchNumber).trim() }
-          : {}),
-      }
-    : {}),
-});
 
 function getProductCategoryName(product = {}) {
   if (typeof product.categoryName === "string" && product.categoryName.trim())
@@ -267,6 +200,8 @@ function getExpiryRemainingDaysText(expiryDateStr, t) {
 }
 
 function isRestockableProduct(product = {}) {
+  // A variant group holds no stock; its variants are restocked one by one.
+  if (product.isVariantGroup === true) return false;
   return String(product.itemType || "").toLowerCase() !== "service";
 }
 
@@ -293,7 +228,10 @@ function getItemTypeLabel(itemType, itemTypeOptions, t) {
 export default function Inventory() {
   const { t } = useI18n();
   const { canManageFeature, canViewFeature, businessId } = useAuth();
-  const { businessProfile } = useBusinessSettings();
+  const { businessProfile, settings: businessSettings } = useBusinessSettings();
+  // "Sell online" in Settings. Off for every shop until it is switched on;
+  // while off, the item form and what it sends stay exactly as before.
+  const onlineSelling = isOnlineSellingEnabled(businessSettings);
   const canManageInventory = canManageFeature("inventory");
   const canViewPurchasePrice = canViewFeature("purchasePrice");
   const canManagePurchasePrice = canManageFeature("purchasePrice");
@@ -323,6 +261,7 @@ export default function Inventory() {
       patchProduct: state.patchProduct,
     })),
   );
+
   const inventoryProfile = businessProfile?.inventory || {};
   const itemTypeOptions =
     Array.isArray(inventoryProfile.itemTypes) &&
@@ -395,6 +334,20 @@ export default function Inventory() {
   const [saving, setSaving] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
   const [cropperImageSrc, setCropperImageSrc] = useState(null);
+  // Online store fields and variant groups (only used with "Sell online").
+  const [online, setOnline] = useState(makeEmptyOnline);
+  const [itemMode, setItemMode] = useState("single"); // 'single' | 'group'
+  const [variantNames, setVariantNames] = useState([""]);
+  const [variantRows, setVariantRows] = useState([]);
+  const [variantRowErrors, setVariantRowErrors] = useState({});
+  const [variantFormError, setVariantFormError] = useState("");
+  const [groupVariants, setGroupVariants] = useState([]);
+  const [groupVariantsLoading, setGroupVariantsLoading] = useState(false);
+  // The option values of the variant being edited, e.g. { Colour: "Red" }.
+  const [variantOptionsDraft, setVariantOptionsDraft] = useState(null);
+  const savedVariantOptions = useRef(null);
+  const [editingOnlineAvailable, setEditingOnlineAvailable] = useState(undefined);
+  const isGroupForm = itemMode === "group";
 
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -723,7 +676,13 @@ export default function Inventory() {
       itemCode: product.sku || "-",
       salePrice: Number(product.salePrice ?? 0),
       purchasePrice: Number(product.purchasePrice ?? 0),
-      quantity: Number(product.stockOnHand ?? product.openingStock ?? 0),
+      // A variant group has no stock of its own; it shows its variants' total.
+      quantity: product.isVariantGroup === true
+        ? Number(product.sellableStock ?? 0)
+        : Number(product.stockOnHand ?? product.openingStock ?? 0),
+      isVariantGroup: product.isVariantGroup === true,
+      variantText: product.parentProductId ? variantLabel(product.variantOptions) : "",
+      showOnline: product.showOnline === true,
       unit: cleanUnitLabel(
         product.primaryUnit || getUnitText(product.unit) || "",
       ),
@@ -902,7 +861,15 @@ export default function Inventory() {
     try {
       const response = await api.uploadAttachment(croppedFile);
       if (response && response.url) {
-        setForm((prev) => ({ ...prev, imageUrl: response.url }));
+        if (onlineSelling) {
+          setOnline((prev) => ({
+            ...prev,
+            images: [...prev.images.filter((url) => url !== response.url), response.url]
+              .slice(0, MAX_PRODUCT_IMAGES),
+          }));
+        } else {
+          setForm((prev) => ({ ...prev, imageUrl: response.url }));
+        }
         setStatus({ type: "success", message: "Image uploaded successfully." });
       } else {
         throw new Error("No URL returned from server.");
@@ -1013,23 +980,97 @@ export default function Inventory() {
       itemCode: code,
       itemType: itemTypeOptions[0]?.value || "goods",
     });
+    resetOnlineState();
     setIsOpen(true);
+  };
+
+  const resetOnlineState = () => {
+    setOnline(makeEmptyOnline());
+    setItemMode("single");
+    setVariantNames([""]);
+    setVariantRows([]);
+    setVariantRowErrors({});
+    setVariantFormError("");
+    setGroupVariants([]);
+    setGroupVariantsLoading(false);
+    setVariantOptionsDraft(null);
+    setEditingOnlineAvailable(undefined);
+  };
+
+  // One item or an item with variants. Only offered when adding an item with
+  // "Sell online" on. A group has no item code of its own.
+  const changeItemMode = (mode) => {
+    if (mode === itemMode) return;
+    setItemMode(mode);
+    setVariantRowErrors({});
+    setVariantFormError("");
+    if (mode === "group") {
+      setForm((previous) => ({ ...previous, itemCode: "" }));
+      setVariantRows((previous) =>
+        previous.length
+          ? previous
+          : [makeVariantRow({ salePrice: form.salePrice === "0" ? "" : form.salePrice })],
+      );
+    } else {
+      setForm((previous) => ({
+        ...previous,
+        itemCode: previous.itemCode || suggestedItemCode.current,
+      }));
+    }
+  };
+
+  // The online and variant parts of the form for a saved item. Variant
+  // details (stock per variant) come with the item's detail.
+  const applyOnlineProduct = (product, { detail = false } = {}) => {
+    setOnline(productToOnline(product));
+    setEditingOnlineAvailable(
+      product.onlineAvailable === undefined ? undefined : product.onlineAvailable,
+    );
+    const options = product.parentProductId && product.variantOptions
+      ? { ...product.variantOptions }
+      : null;
+    savedVariantOptions.current = options;
+    setVariantOptionsDraft(options);
+    if (product.isVariantGroup === true) {
+      setItemMode("group");
+      if (detail || Array.isArray(product.variants)) {
+        const variants = Array.isArray(product.variants) ? product.variants : [];
+        setGroupVariants(variants);
+        const names = optionNamesFromVariants(variants);
+        setVariantNames(names.length ? names : [""]);
+        setGroupVariantsLoading(false);
+      } else {
+        setGroupVariantsLoading(true);
+      }
+    } else {
+      setItemMode("single");
+    }
   };
 
   const openEditDialog = async (itemId) => {
     if (!canManageInventory) return;
-    const product = products.find(
+    let product = products.find(
       (entry) => String(entry.id) === String(itemId),
     );
+    // A variant opened from its group may not be on this page of the list.
+    if (!product) {
+      try {
+        product = await api.getProduct(itemId);
+      } catch {
+        product = null;
+      }
+    }
 
     if (!product) {
       setStatus({ type: "error", message: t("common.noData") });
       return;
     }
 
+    resetOnlineState();
     setEditingId(product.id);
     setForm(productToForm(product));
     setEditBatches(Array.isArray(product.batches) ? product.batches : []);
+    applyOnlineProduct(product);
     setIsOpen(true);
 
     try {
@@ -1037,10 +1078,12 @@ export default function Inventory() {
       if (detail) {
         setForm(productToForm(detail));
         setEditBatches(Array.isArray(detail.batches) ? detail.batches : []);
+        applyOnlineProduct(detail, { detail: true });
         patchProduct(product.id, detail);
       }
     } catch {
       // List data is enough if detail fetch fails.
+      setGroupVariantsLoading(false);
     }
   };
 
@@ -1075,6 +1118,7 @@ export default function Inventory() {
     setForm(makeEmptyItem());
     setEditingId(null);
     setEditBatches([]);
+    resetOnlineState();
   };
 
   const closeRestockDialog = () => {
@@ -1216,6 +1260,10 @@ export default function Inventory() {
       });
       return;
     }
+    if (isGroupForm) {
+      await handleGroupSubmit();
+      return;
+    }
     setSaving(true);
     setStatus({ type: "info", message: "" });
 
@@ -1226,6 +1274,30 @@ export default function Inventory() {
         includeIsActive: !editingId,
         includeStockMode: hasRestaurantAddon(businessProfile),
       });
+      // Shops that do not sell online send exactly what they always sent.
+      if (onlineSelling) {
+        payload = { ...payload, ...buildOnlineFields(online) };
+      }
+      if (variantOptionsDraft) {
+        const options = Object.fromEntries(
+          Object.entries(variantOptionsDraft)
+            .map(([key, value]) => [key, String(value || "").trim()]),
+        );
+        if (Object.values(options).some((value) => !value)) {
+          setStatus({ type: "error", message: t("inventory.variants.errors.missingValue") });
+          setSaving(false);
+          return;
+        }
+        payload = { ...payload, variantOptions: options };
+        // "Yadea G5 - Black" follows a change to "Matte Black", unless the
+        // name was typed differently.
+        const oldLabel = variantLabel(savedVariantOptions.current);
+        const newLabel = variantLabel(options);
+        const name = String(payload.name || "");
+        if (oldLabel && newLabel && oldLabel !== newLabel && name.endsWith(oldLabel)) {
+          payload = { ...payload, name: `${name.slice(0, -oldLabel.length)}${newLabel}` };
+        }
+      }
       const optimisticCategory = selectedCategory
         ? {
             id: selectedCategory.id,
@@ -1332,6 +1404,170 @@ export default function Inventory() {
         });
       } else {
         setStatus({ type: "error", message: err.message });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Saves a variant group: the group first (shared details, photos, online
+  // fields), then one item per new row. Rows that fail stay in the form with
+  // the server's message; rows that saved are not sent again.
+  const handleGroupSubmit = async () => {
+    const check = validateVariantDraft({
+      optionNames: variantNames,
+      rows: variantRows,
+      existing: groupVariants,
+    });
+    if (!check.ok) {
+      setVariantRowErrors(
+        Object.fromEntries(
+          Object.entries(check.rowErrors).map(([key, error]) => [
+            key,
+            t(`inventory.variants.errors.${error}`),
+          ]),
+        ),
+      );
+      setVariantFormError(
+        check.formError ? t(`inventory.variants.errors.${check.formError}`) : "",
+      );
+      setStatus({ type: "error", message: t("inventory.variants.errors.fixRows") });
+      return;
+    }
+    setVariantRowErrors({});
+    setVariantFormError("");
+    setSaving(true);
+    setStatus({ type: "info", message: "" });
+
+    const includeStockMode = hasRestaurantAddon(businessProfile);
+    const groupName = String(form.name || "").trim();
+    let groupId = editingId;
+    try {
+      const shared = buildProductPayload(form, {
+        includePurchasePrice: false,
+        includeLotFields: false,
+        includeIsActive: !editingId,
+        includeStockMode,
+      });
+      const {
+        openingStock: _openingStock,
+        salePrice: _salePrice,
+        secondarySalePrice: _secondarySalePrice,
+        mrpPrice: _mrpPrice,
+        wholesalePrice: _wholesalePrice,
+        minWholesaleQuantity: _minWholesaleQuantity,
+        ...groupBase
+      } = shared;
+      const groupPayload = {
+        ...groupBase,
+        name: groupName,
+        sku: editingId ? String(form.itemCode || "").trim() : "",
+        ...(onlineSelling ? buildOnlineFields(online) : {}),
+        ...(editingId ? {} : { isVariantGroup: true, openingStock: 0 }),
+      };
+
+      if (editingId) {
+        const updated = await api.updateProduct(editingId, groupPayload);
+        if (updated) patchProduct(editingId, updated);
+      } else {
+        const created = await api.createProduct(groupPayload);
+        groupId = created?.id || created?.product?.id || null;
+        if (!groupId) throw new Error(t("inventory.variants.errors.groupNoId"));
+        // A server without variants support drops isVariantGroup and saves a
+        // plain item; its variants would then be loose items too. Remove the
+        // item just made and stop before any variant is created.
+        const createdProduct = created?.product || created;
+        if (createdProduct?.isVariantGroup !== true) {
+          await api.deleteProduct(groupId).catch(() => {});
+          groupId = null;
+          // Shown inside the form too, since the dialog covers the page notice.
+          setVariantFormError(t("inventory.variants.errors.notSupported"));
+          throw new Error(t("inventory.variants.errors.notSupported"));
+        }
+        // From here on the form edits the saved group, so pressing Save
+        // again never creates a second group.
+        setEditingId(groupId);
+      }
+
+      let failed = [];
+      let savedCount = 0;
+      if (variantRows.length) {
+        const variantShared = buildProductPayload(form, {
+          includePurchasePrice: false,
+          includeLotFields: false,
+          includeIsActive: false,
+          includeStockMode,
+        });
+        const result = await saveVariantRows({
+          createProduct: api.createProduct,
+          groupId,
+          groupName,
+          shared: variantShared,
+          optionNames: check.optionNames,
+          rows: variantRows,
+          includePurchasePrice: canManagePurchasePrice,
+          makeCode: canGenerateCodes
+            ? (taken) => generateUniqueItemCode([
+              ...products.map((product) => product.sku),
+              ...taken,
+            ])
+            : () => "",
+          isDuplicateCodeError: isDuplicateItemCodeError,
+        });
+        failed = result.failed;
+        savedCount = result.saved.length;
+      }
+
+      invalidateProducts(listParams);
+      await fetchProducts(listParams, true);
+      fetchStats();
+
+      if (failed.length) {
+        const messages = new Map(failed.map((entry) => [entry.rowKey, entry]));
+        setVariantRows((rows) =>
+          rows
+            .filter((row) => messages.has(row.key))
+            .map((row) => ({
+              ...row,
+              error:
+                messages.get(row.key).code === "VARIANT_EXISTS"
+                  ? t("inventory.variants.errors.duplicate")
+                  : messages.get(row.key).message || t("inventory.variants.errors.saveFailed"),
+            })),
+        );
+        try {
+          const detail = await api.getProduct(groupId);
+          if (detail) applyOnlineProduct(detail, { detail: true });
+        } catch {
+          // The list refresh above still shows what was saved.
+        }
+        setStatus({
+          type: "error",
+          message: t("inventory.variants.partlySaved", {
+            saved: savedCount,
+            total: savedCount + failed.length,
+          }),
+        });
+        return;
+      }
+
+      setStatus({
+        type: "success",
+        message: editingId && editingId === groupId
+          ? t("inventory.messages.itemUpdated")
+          : t("inventory.variants.created", { count: savedCount }),
+      });
+      closeDialog();
+    } catch (err) {
+      const categoryMissing =
+        err?.status === 404 &&
+        /categor/i.test(err?.message || err?.payload?.message || "");
+      if (categoryMissing) {
+        await loadCategories();
+        setForm((previous) => ({ ...previous, categoryId: "" }));
+        setStatus({ type: "error", message: t("categories.messages.reselect") });
+      } else {
+        setStatus({ type: "error", message: err?.payload?.message || err.message });
       }
     } finally {
       setSaving(false);
@@ -1725,6 +1961,21 @@ export default function Inventory() {
                           {t("inventory.recipe.tag") || "Recipe"}
                         </span>
                       ) : null}
+                      {item.isVariantGroup ? (
+                        <span className="ml-2 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+                          {t("inventory.variants.groupTag")}
+                        </span>
+                      ) : null}
+                      {item.variantText ? (
+                        <span className="ml-2 rounded-full bg-secondary-100 px-2 py-0.5 text-[10px] font-semibold text-secondary-700 dark:bg-slate-800 dark:text-secondary-300">
+                          {t("inventory.variants.variantTag")}
+                        </span>
+                      ) : null}
+                      {onlineSelling && item.showOnline ? (
+                        <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                          {t("inventory.online.onlineTag")}
+                        </span>
+                      ) : null}
                     </p>
                     <p className="text-xs text-secondary-500 truncate">
                       {[
@@ -1777,6 +2028,10 @@ export default function Inventory() {
                   </div>
                 )}
                 <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-secondary-500 border-t border-secondary-100 pt-2.5 dark:border-slate-800">
+                  {item.isVariantGroup ? (
+                    <span className="min-w-0 truncate">{t("inventory.variants.groupPriceNote")}</span>
+                  ) : (
+                  <>
                   <span className="min-w-0 truncate">
                     {t("products.salePrice")}:{" "}
                     <strong className="text-ink-light dark:text-secondary-300">
@@ -1797,6 +2052,8 @@ export default function Inventory() {
                       </strong>
                     </span>
                   ) : null}
+                  </>
+                  )}
                 </div>
                 <div className="mt-2.5 flex items-center gap-2 border-t border-secondary-100 pt-2.5 dark:border-slate-800">
                   <button
@@ -1842,7 +2099,7 @@ export default function Inventory() {
                         icon: Layers,
                         onClick: () => openDetailDialog(item.id, "lots"),
                       },
-                      ...(canPrintLabels
+                      ...(canPrintLabels && !item.isVariantGroup
                         ? [
                             {
                               label: t("barcode.labels.rowAction"),
@@ -1946,6 +2203,21 @@ export default function Inventory() {
                           >
                             <p className="font-semibold text-ink hover:text-primary dark:text-white">
                               {item.name}
+                              {item.isVariantGroup ? (
+                                <span className="ml-2 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
+                                  {t("inventory.variants.groupTag")}
+                                </span>
+                              ) : null}
+                              {item.variantText ? (
+                                <span className="ml-2 rounded-full bg-secondary-100 px-2 py-0.5 text-[10px] font-semibold text-secondary-700 dark:bg-slate-800 dark:text-secondary-300">
+                                  {t("inventory.variants.variantTag")}
+                                </span>
+                              ) : null}
+                              {onlineSelling && item.showOnline ? (
+                                <span className="ml-2 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+                                  {t("inventory.online.onlineTag")}
+                                </span>
+                              ) : null}
                             </p>
                           </button>
                           <p className="text-xs text-secondary-500">
@@ -1989,14 +2261,18 @@ export default function Inventory() {
                       )}
                     </td>
                     <td className="py-3 text-right">
-                      {t("currency.formatted", {
+                      {item.isVariantGroup ? (
+                        <span className="text-secondary-400">—</span>
+                      ) : t("currency.formatted", {
                         symbol: t("currency.symbol"),
                         amount: item.salePrice.toFixed(2),
                       })}
                     </td>
                     {canViewPurchasePrice ? (
                       <td className="py-3 text-right">
-                        {t("currency.formatted", {
+                        {item.isVariantGroup ? (
+                          <span className="text-secondary-400">—</span>
+                        ) : t("currency.formatted", {
                           symbol: t("currency.symbol"),
                           amount: Number(item.purchasePrice || 0).toFixed(2),
                         })}
@@ -2021,7 +2297,7 @@ export default function Inventory() {
                               icon: Layers,
                               onClick: () => openDetailDialog(item.id, "lots"),
                             },
-                            ...(canPrintLabels
+                            ...(canPrintLabels && !item.isVariantGroup
                               ? [
                                   {
                                     label: t("barcode.labels.rowAction"),
@@ -2339,6 +2615,40 @@ export default function Inventory() {
           className="space-y-5"
           onSubmit={handleSubmit}
         >
+          {onlineSelling && !editingId ? (
+            <div
+              role="radiogroup"
+              aria-label={t("inventory.variants.typeLabel")}
+              className="grid gap-2 sm:grid-cols-2"
+            >
+              {[
+                { mode: "single", title: t("inventory.variants.typeSingle"), hint: t("inventory.variants.typeSingleHint") },
+                { mode: "group", title: t("inventory.variants.typeGroup"), hint: t("inventory.variants.typeGroupHint") },
+              ].map((option) => (
+                <button
+                  key={option.mode}
+                  id={`inventory-item-type-${option.mode}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={itemMode === option.mode}
+                  onClick={() => changeItemMode(option.mode)}
+                  className={`rounded-2xl border px-4 py-3 text-left transition ${
+                    itemMode === option.mode
+                      ? "border-primary bg-primary/10 ring-1 ring-primary/40"
+                      : "border-secondary-200 hover:border-primary/60 dark:border-slate-800"
+                  }`}
+                >
+                  <span className="block text-sm font-semibold text-ink">{option.title}</span>
+                  <span className="mt-0.5 block text-xs text-secondary-500">{option.hint}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {editingId && isGroupForm ? (
+            <p className="rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-ink-light">
+              {t("inventory.variants.editingGroup")}
+            </p>
+          ) : null}
           <FormSectionCard
             title={t("inventory.basicInfo")}
             hint={t("inventory.help")}
@@ -2347,6 +2657,16 @@ export default function Inventory() {
               <div className="flex flex-col gap-4 md:flex-row md:items-start">
                 {/* Image Upload Zone */}
                 <div className="w-full md:w-1/3">
+                  {onlineSelling ? (
+                    <ProductPhotosField
+                      images={online.images}
+                      onChange={(images) => setOnline((previous) => ({ ...previous, images }))}
+                      onAdd={() => document.getElementById("inventory-image-input")?.click()}
+                      onPreview={(url) => setPreviewImage(url)}
+                      uploading={imageUploading}
+                    />
+                  ) : (
+                  <>
                   <label className="label mb-1.5 block">Product Image</label>
                   {form.imageUrl ? (
                     <div className="relative group rounded-2xl overflow-hidden border border-secondary-200 dark:border-slate-800 aspect-square w-full bg-mist flex items-center justify-center">
@@ -2406,6 +2726,8 @@ export default function Inventory() {
                       )}
                     </div>
                   )}
+                  </>
+                  )}
                   <input
                     id="inventory-image-input"
                     type="file"
@@ -2444,6 +2766,7 @@ export default function Inventory() {
                       />
                     </div>
 
+                    {!isGroupForm ? (
                     <div>
                       <label className="label">
                         {t("inventory.itemCode")}
@@ -2501,6 +2824,7 @@ export default function Inventory() {
                         {t(canGenerateCodes ? "inventory.itemCodeHint" : "inventory.itemCodeHintManual")}
                       </p>
                     </div>
+                    ) : null}
 
                     {showJewelleryFields ? (
                       <div>
@@ -2551,10 +2875,38 @@ export default function Inventory() {
                         </p>
                       ) : null}
                     </div>
+
+                    {variantOptionsDraft ? (
+                      <div className="sm:col-span-2 rounded-xl border border-secondary-200/80 p-3 dark:border-slate-800">
+                        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-secondary-400">
+                          {t("inventory.variants.thisVariant")}
+                        </p>
+                        <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                          {Object.keys(variantOptionsDraft).map((key, index) => (
+                            <div key={key}>
+                              <label className="label" htmlFor={`inventory-variant-option-value-${index}`}>{key}</label>
+                              <input
+                                id={`inventory-variant-option-value-${index}`}
+                                className="input-compact mt-1 w-full"
+                                value={variantOptionsDraft[key] ?? ""}
+                                maxLength={40}
+                                onChange={(event) =>
+                                  setVariantOptionsDraft((previous) => ({
+                                    ...previous,
+                                    [key]: event.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </div>
 
+              {!isGroupForm ? (
               <div className="rounded-2xl border border-secondary-200/70 bg-mist/60 p-3 dark:border-slate-800/70 dark:bg-slate-900/40">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -2666,6 +3018,7 @@ export default function Inventory() {
                   </div>
                 )}
               </div>
+              ) : null}
             </div>
           </FormSectionCard>
 
@@ -2678,6 +3031,7 @@ export default function Inventory() {
                 {t("inventory.otherDetails")}
               </h3>
 
+              {!isGroupForm ? (
               <div>
                 <label className="label">{t("inventory.openingStock")}</label>
                 <input
@@ -2691,6 +3045,7 @@ export default function Inventory() {
                   onChange={handleFormChange}
                 />
               </div>
+              ) : null}
               <div>
                 <label className="label">
                   {t("inventory.measuringUnit")}
@@ -2777,6 +3132,8 @@ export default function Inventory() {
                   onChange={handleFormChange}
                 />
               </div>
+              {!isGroupForm ? (
+              <>
               <div>
                 <label className="label">{t("products.salePrice")}</label>
                 <input
@@ -2821,6 +3178,8 @@ export default function Inventory() {
                   onChange={handleFormChange}
                 />
               </div>
+              </>
+              ) : null}
               <div className="flex flex-col justify-end">
                 <div className="flex items-center justify-between rounded-xl border border-secondary-200 bg-secondary-50/20 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/50">
                   <span className="text-sm font-semibold text-secondary-700 dark:text-secondary-300">
@@ -2872,7 +3231,47 @@ export default function Inventory() {
             </div>
           </FormSectionCard>
 
-          {hasRestaurantAddon(businessProfile) && editingId ? (
+          {isGroupForm ? (
+            <VariantsEditor
+              optionNames={variantNames}
+              onOptionNamesChange={setVariantNames}
+              rows={variantRows}
+              onRowsChange={(rows) => {
+                setVariantRows(rows);
+                setVariantRowErrors({});
+                setVariantFormError("");
+              }}
+              rowErrors={variantRowErrors}
+              formError={variantFormError}
+              existing={groupVariants}
+              existingLoading={groupVariantsLoading}
+              onEditVariant={(variantId) => {
+                closeDialog();
+                openEditDialog(variantId);
+              }}
+              unit={cleanUnitLabel(form.primaryUnit)}
+              canViewPurchasePrice={canViewPurchasePrice}
+              canManagePurchasePrice={canManagePurchasePrice}
+              canGenerateCodes={canGenerateCodes}
+              defaults={{
+                salePrice: variantRows[variantRows.length - 1]?.salePrice ?? "",
+                purchasePrice: variantRows[variantRows.length - 1]?.purchasePrice ?? "",
+              }}
+            />
+          ) : null}
+
+          {onlineSelling ? (
+            <OnlineStoreSection
+              value={online}
+              onChange={(patch) => setOnline((previous) => ({ ...previous, ...patch }))}
+              itemName={form.name}
+              salePrice={form.salePrice === "0" ? "" : form.salePrice}
+              isVariantGroup={isGroupForm}
+              onlineAvailable={editingId ? editingOnlineAvailable : undefined}
+            />
+          ) : null}
+
+          {hasRestaurantAddon(businessProfile) && editingId && !isGroupForm ? (
             <FormSectionCard
               title={t("inventory.recipe.title") || "Recipe"}
               hint={t("inventory.recipe.hint") || "Ingredients used when this menu item is sold."}
@@ -2916,7 +3315,9 @@ export default function Inventory() {
                 ? t("common.loading")
                 : editingId
                   ? t("common.update")
-                  : t("inventory.addItem")}
+                  : isGroupForm
+                    ? t("inventory.variants.saveGroup")
+                    : t("inventory.addItem")}
             </button>
           </div>
         </form>
