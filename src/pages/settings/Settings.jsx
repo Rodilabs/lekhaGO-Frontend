@@ -787,6 +787,38 @@ export default function Settings() {
                   <div className="rounded-2xl border border-secondary-200/80 p-4 dark:border-slate-700/80">
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
+                        <label className="label" htmlFor="onlineSelling">
+                          {t('settingsPage.general.onlineSelling')}
+                        </label>
+                        <p className="mt-1 text-sm text-secondary-500">
+                          {t('settingsPage.general.onlineSellingHint')}
+                        </p>
+                      </div>
+                      <button
+                        id="onlineSelling"
+                        type="button"
+                        role="switch"
+                        aria-checked={form.uiPreferences?.onlineSelling === true}
+                        disabled={generalLocked}
+                        onClick={() => handleUiPreferenceChange('onlineSelling', form.uiPreferences?.onlineSelling !== true)}
+                        className={`relative mt-1 inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
+                          form.uiPreferences?.onlineSelling === true
+                            ? 'bg-emerald-600'
+                            : 'bg-slate-300 dark:bg-slate-600'
+                        } ${generalLocked ? 'cursor-not-allowed opacity-60' : ''}`}
+                      >
+                        <span
+                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                            form.uiPreferences?.onlineSelling === true ? 'translate-x-6' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-secondary-200/80 p-4 dark:border-slate-700/80">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="min-w-0">
                         <label className="label" htmlFor="irdModeEnabled">
                           {t('settingsPage.general.irdModeTitle')}
                         </label>
