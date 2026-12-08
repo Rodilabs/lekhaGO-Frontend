@@ -24,7 +24,9 @@ async function fetchProducts(params = {}) {
   }
 
   if (params.stock === 'unsold' || params.sort === 'leastPopular') {
-    const { stock: _stock, sort: _sort, limit, offset, ...restParams } = params;
+    // topLevel is applied below, after each variant's sales are added to its
+    // item, so the full list (variants included) is read here.
+    const { stock: _stock, sort: _sort, limit, offset, topLevel, ...restParams } = params;
     const [allProductsRes, popularRes, salesRes, servicesRes] = await Promise.all([
       api.listProducts({ ...restParams, limit: LOW_STOCK_FETCH_LIMIT, offset: 0 }).catch(() => null),
       api.getPopularItemsAnalytics({ limit: 1000 }).catch(() => null),
@@ -98,17 +100,30 @@ async function fetchProducts(params = {}) {
 
     let filteredItems = allItems;
 
+    // One row per product: an item with variants counts the sales of all its
+    // variants, and the variants themselves are not listed.
+    if (topLevel) {
+      const variants = allItems.filter((p) => p?.parentProductId);
+      variants.forEach((variant) => {
+        const parentId = String(variant.parentProductId);
+        const sold = soldQuantities.get(String(variant.id || variant._id || '')) || 0;
+        if (sold) soldQuantities.set(parentId, (soldQuantities.get(parentId) || 0) + sold);
+      });
+      filteredItems = allItems.filter((p) => !p?.parentProductId);
+    }
+    const listedItems = filteredItems;
+
     if (params.stock === 'unsold') {
-      const unsoldList = allItems.filter((p) => {
+      const unsoldList = listedItems.filter((p) => {
         const pid = String(p.id || p._id || '');
         return (soldQuantities.get(pid) || 0) === 0;
       });
       if (unsoldList.length > 0 || soldQuantities.size === 0) {
         filteredItems = unsoldList;
       } else {
-        const quantities = allItems.map((p) => soldQuantities.get(String(p.id || p._id || '')) || 0);
+        const quantities = listedItems.map((p) => soldQuantities.get(String(p.id || p._id || '')) || 0);
         const minQty = Math.min(...quantities);
-        filteredItems = allItems.filter((p) => (soldQuantities.get(String(p.id || p._id || '')) || 0) <= minQty);
+        filteredItems = listedItems.filter((p) => (soldQuantities.get(String(p.id || p._id || '')) || 0) <= minQty);
       }
     }
 

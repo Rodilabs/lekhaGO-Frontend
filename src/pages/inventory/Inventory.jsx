@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import PageHeader from "../../components/layout/PageHeader";
 import Notice from "../../components/ui/Notice";
 import Pagination from "../../components/ui/Pagination";
@@ -33,6 +33,7 @@ import {
   Eye,
   Layers,
   Barcode,
+  ChevronRight,
 } from "lucide-react";
 import ImageCropperModal from "../../components/form/ImageCropperModal.jsx";
 import StatsCard, { STATS_GRID_CLASS } from "../../components/ui/StatsCard.jsx";
@@ -55,6 +56,9 @@ import RecipeEditor from "../../components/inventory/RecipeEditor.jsx";
 import ProductPhotosField from "../../components/inventory/ProductPhotosField.jsx";
 import OnlineStoreSection from "../../components/inventory/OnlineStoreSection.jsx";
 import VariantsEditor from "../../components/inventory/VariantsEditor.jsx";
+import VariantQuickList from "../../components/inventory/VariantQuickList.jsx";
+import ProductGroupPage from "../../components/inventory/ProductGroupPage.jsx";
+import { readVariants } from "../../lib/inventory/variantGroup.js";
 import {
   MAX_PRODUCT_IMAGES,
   buildOnlineFields,
@@ -262,6 +266,88 @@ export default function Inventory() {
     })),
   );
 
+  // ── Items with variants ───────────────────────────────────────────
+  // The list shows each item with variants once. Its row opens to show the
+  // variants, and its page (?item=<id>) shows everything about it. The page
+  // lives here so it shares the list's Edit, Restock and Label dialogs.
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
+  const groupPageId = searchParams.get("item") || "";
+  const [expandedGroups, setExpandedGroups] = useState(() => new Set());
+  // groupId -> { loading, error, variants }
+  const [listGroupVariants, setListGroupVariants] = useState({});
+  // Bumped after a save, restock or delete so open variant lists reload.
+  const [variantsVersion, setVariantsVersion] = useState(0);
+  const [groupPageDetail, setGroupPageDetail] = useState(null);
+  const refreshVariantViews = useCallback(
+    () => setVariantsVersion((value) => value + 1),
+    [],
+  );
+
+  const loadListGroup = useCallback(async (groupId) => {
+    setListGroupVariants((current) => ({
+      ...current,
+      [groupId]: { ...(current[groupId] || {}), loading: true, error: "" },
+    }));
+    try {
+      const detail = await api.getProduct(groupId);
+      setListGroupVariants((current) => ({
+        ...current,
+        [groupId]: { loading: false, error: "", variants: readVariants(detail) },
+      }));
+    } catch (err) {
+      setListGroupVariants((current) => ({
+        ...current,
+        [groupId]: {
+          ...(current[groupId] || {}),
+          loading: false,
+          error: err?.message || t("inventory.group.loadFailed"),
+        },
+      }));
+    }
+  }, [t]);
+
+  const toggleGroupRow = (groupId) => {
+    const id = String(groupId);
+    const opening = !expandedGroups.has(id);
+    setExpandedGroups((current) => {
+      const next = new Set(current);
+      if (opening) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (opening) loadListGroup(id);
+  };
+
+  // Reload the open variant lists after anything changed stock or prices.
+  useEffect(() => {
+    if (!variantsVersion) return;
+    expandedGroups.forEach((id) => loadListGroup(id));
+    // Only a version bump should trigger this; opening a row loads on its own.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [variantsVersion]);
+
+  const openGroupPage = (groupId) => {
+    if (!groupId) return;
+    navigate(
+      { search: `?item=${encodeURIComponent(String(groupId))}` },
+      { state: { fromInventoryList: true } },
+    );
+  };
+
+  const closeGroupPage = () => {
+    if (location.state?.fromInventoryList) {
+      navigate(-1);
+    } else {
+      navigate({ search: "" }, { replace: true });
+    }
+  };
+
+  useEffect(() => {
+    if (groupPageId) window.scrollTo({ top: 0 });
+  }, [groupPageId]);
+
   const inventoryProfile = businessProfile?.inventory || {};
   const itemTypeOptions =
     Array.isArray(inventoryProfile.itemTypes) &&
@@ -318,6 +404,10 @@ export default function Inventory() {
       ...(typeFilter !== "all" ? { itemType: typeFilter } : {}),
       ...(categoryFilter !== "all" ? { category: categoryFilter } : {}),
       ...(stockFilter !== "all" ? { stock: stockFilter } : {}),
+      // One row per product: an item with variants is listed once and opens
+      // into its variants. Shops without "Sell online" have no variants, so
+      // their request stays exactly as before.
+      ...(onlineSelling ? { topLevel: true } : {}),
     }),
     [
       page,
@@ -327,6 +417,7 @@ export default function Inventory() {
       typeFilter,
       categoryFilter,
       stockFilter,
+      onlineSelling,
     ],
   );
   const [isOpen, setIsOpen] = useState(false);
@@ -361,17 +452,20 @@ export default function Inventory() {
       // Its lowStockCount only covers items with 0 < stock <= threshold, so we
       // also count the `stock=out` list to include items with stock 0 (out of
       // stock) in the low-stock card.
+      // With "Sell online" the list shows one row per product, so the cards
+      // count the same way: an item with variants is one item.
+      const topLevelParam = onlineSelling ? { topLevel: true } : {};
       const [statsRes, allProductsRes, lowRes, outRes, popularRes, salesRes, servicesRes] = await Promise.all([
         api.getProductStats().catch(() => null),
         api.listProducts({ limit: 1000 }).catch((err) => {
           console.error("Failed to fetch products", err);
           return null;
         }),
-        api.listProducts({ limit: 1, stock: "low" }).catch((err) => {
+        api.listProducts({ limit: 1, stock: "low", ...topLevelParam }).catch((err) => {
           console.error("Failed to fetch low-stock count", err);
           return null;
         }),
-        api.listProducts({ limit: 1, stock: "out" }).catch((err) => {
+        api.listProducts({ limit: 1, stock: "out", ...topLevelParam }).catch((err) => {
           console.error("Failed to fetch out-of-stock count", err);
           return null;
         }),
@@ -380,7 +474,7 @@ export default function Inventory() {
         api.listServices({ limit: 1000 }).catch(() => null),
       ]);
 
-      const allProducts = Array.isArray(allProductsRes?.items)
+      const everyProduct = Array.isArray(allProductsRes?.items)
         ? allProductsRes.items
         : Array.isArray(allProductsRes?.data)
           ? allProductsRes.data
@@ -390,8 +484,13 @@ export default function Inventory() {
               ? allProductsRes
               : [];
 
+      // Variants are read too, so their sales can count for their item below.
+      const allProducts = onlineSelling
+        ? everyProduct.filter((p) => !p?.parentProductId)
+        : everyProduct;
+
       const totalAll = Number(
-        allProductsRes?.total ||
+        (onlineSelling ? allProducts.length : allProductsRes?.total) ||
         allProducts.length ||
         statsRes?.totalCount ||
         statsRes?.allCount ||
@@ -453,6 +552,16 @@ export default function Inventory() {
         });
       });
 
+      // An item with variants has sold whatever its variants sold.
+      if (onlineSelling) {
+        everyProduct.forEach((p) => {
+          if (!p?.parentProductId) return;
+          const sold = soldQuantities.get(String(p.id || p._id || "")) || 0;
+          const parentId = String(p.parentProductId);
+          if (sold) soldQuantities.set(parentId, (soldQuantities.get(parentId) || 0) + sold);
+        });
+      }
+
       // Find unsold products (0 sold quantity)
       const unsoldProducts = allProducts.filter((p) => {
         const pid = String(p.id || p._id || "");
@@ -473,8 +582,10 @@ export default function Inventory() {
 
       const backendLeastPopular =
         statsRes?.leastPopularCount ?? statsRes?.unsoldCount ?? statsRes?.unsoldProductsCount;
+      // The server counts each variant on its own; with "Sell online" the
+      // list shows one row per product, so count the same rows it does.
       const resolvedLeastPopular =
-        backendLeastPopular != null && Number(backendLeastPopular) > 0
+        !onlineSelling && backendLeastPopular != null && Number(backendLeastPopular) > 0
           ? Number(backendLeastPopular)
           : leastPopularCount;
 
@@ -499,7 +610,7 @@ export default function Inventory() {
     } finally {
       setStatsLoading(false);
     }
-  }, [businessId]);
+  }, [businessId, onlineSelling]);
 
   // Depending on `products` here refetched the stats on every list load,
   // because the store returns a new array identity each time. The mutation
@@ -557,6 +668,8 @@ export default function Inventory() {
 
     try {
       await api.deleteProduct(deleteProduct.id);
+      // Deleting the item whose page is open goes back to the list.
+      if (groupPageId && String(deleteProduct.id) === groupPageId) closeGroupPage();
       setStatus({
         type: "success",
         message:
@@ -564,6 +677,7 @@ export default function Inventory() {
       });
       invalidateProducts(listParams);
       await fetchProducts(listParams, true);
+      refreshVariantViews();
       fetchStats();
     } catch (err) {
       setStatus({
@@ -681,6 +795,7 @@ export default function Inventory() {
         ? Number(product.sellableStock ?? 0)
         : Number(product.stockOnHand ?? product.openingStock ?? 0),
       isVariantGroup: product.isVariantGroup === true,
+      variantCount: Number(product.variantCount ?? product.variants?.length ?? 0),
       variantText: product.parentProductId ? variantLabel(product.variantOptions) : "",
       showOnline: product.showOnline === true,
       unit: cleanUnitLabel(
@@ -1087,11 +1202,19 @@ export default function Inventory() {
     }
   };
 
-  const openRestockDialog = (itemId) => {
+  const openRestockDialog = async (itemId) => {
     if (!canManageInventory) return;
-    const product = products.find(
+    let product = products.find(
       (entry) => String(entry.id) === String(itemId),
     );
+    // A variant is not a row of its own in the list; fetch it.
+    if (!product && itemId) {
+      try {
+        product = await api.getProduct(itemId);
+      } catch {
+        product = null;
+      }
+    }
     if (!product) {
       setStatus({ type: "error", message: t("common.noData") });
       return;
@@ -1244,6 +1367,12 @@ export default function Inventory() {
     setIsDetailOpen(true);
   };
 
+  // An item with variants opens its own page; any other item its details.
+  const openItem = (item, tab = "overview") => {
+    if (item?.isVariantGroup) openGroupPage(item.id);
+    else openDetailDialog(item.id, tab);
+  };
+
   const closeDetailDialog = () => {
     setIsDetailOpen(false);
     setDetailProductId("");
@@ -1317,6 +1446,8 @@ export default function Inventory() {
         const updatedProduct = await api.updateProduct(editingId, payload);
         patchProduct(editingId, updatedProduct || optimisticProduct);
         fetchStats();
+        // An edited variant changes what its item's open lists show.
+        if ((updatedProduct || optimisticProduct)?.parentProductId) refreshVariantViews();
         setStatus({
           type: "success",
           message: t("inventory.messages.itemUpdated"),
@@ -1383,6 +1514,7 @@ export default function Inventory() {
         }
         invalidateProducts(listParams);
         await fetchProducts(listParams, true);
+        refreshVariantViews();
         fetchStats();
         setStatus({
           type: "success",
@@ -1520,6 +1652,7 @@ export default function Inventory() {
 
       invalidateProducts(listParams);
       await fetchProducts(listParams, true);
+      refreshVariantViews();
       fetchStats();
 
       if (failed.length) {
@@ -1635,6 +1768,12 @@ export default function Inventory() {
       );
       // Stock moved, so the low-stock and near-expiry cards need recounting.
       fetchStats();
+      // A variant's stock also changes its item's total in the list.
+      if (restockProduct.parentProductId) {
+        invalidateProducts(listParams);
+        fetchProducts(listParams, true).catch(() => {});
+        refreshVariantViews();
+      }
 
       const quantityLabel = `${formatQuantity(quantityValue)}${restockProduct.primaryUnit ? ` ${restockProduct.primaryUnit}` : ""}`;
       closeRestockDialog();
@@ -1703,6 +1842,35 @@ export default function Inventory() {
     return () => clearTimeout(timer);
   }, [status]);
 
+  const anyGroupOnPage = pagedItems.some((item) => item.isVariantGroup);
+  // What the open item page knows before (and after) it loads.
+  const groupPageHint = groupPageId
+    ? groupPageDetail?.id === groupPageId
+      ? groupPageDetail
+      : products.find((entry) => String(entry.id) === groupPageId) || null
+    : null;
+
+  const renderVariantQuickList = (item, place) => {
+    const entry = listGroupVariants[String(item.id)] || {};
+    return (
+      <VariantQuickList
+        id={`inventory-variants-${item.id}-${place}`}
+        variants={entry.variants || []}
+        loading={entry.loading !== false}
+        error={entry.error || ""}
+        onRetry={() => loadListGroup(String(item.id))}
+        unit={item.unit}
+        canManage={canManageInventory}
+        canPrintLabels={canPrintLabels}
+        onRestock={(id) => openRestockDialog(id)}
+        onEdit={(id) => openEditDialog(id)}
+        onPrintLabel={(id) => openLabelDialog([id])}
+        onHistory={(id) => openDetailDialog(id, "history")}
+        onOpenPage={() => openGroupPage(item.id)}
+      />
+    );
+  };
+
   return (
     <div id="inventory-page" className="space-y-8">
       {toast.message ? (
@@ -1711,6 +1879,33 @@ export default function Inventory() {
         </div>
       ) : null}
 
+      {groupPageId ? (
+        <>
+          {status.message ? (
+            <Notice title={status.message} tone={status.type} />
+          ) : null}
+          <ProductGroupPage
+            groupId={groupPageId}
+            hint={groupPageHint}
+            categoryName={groupPageHint ? getProductCategoryName(groupPageHint) : ""}
+            unit={groupPageHint ? cleanUnitLabel(groupPageHint.primaryUnit || getUnitText(groupPageHint.unit) || "") : ""}
+            onlineSelling={onlineSelling}
+            canManage={canManageInventory}
+            canPrintLabels={canPrintLabels}
+            refreshKey={variantsVersion}
+            onBack={closeGroupPage}
+            onEditGroup={() => openEditDialog(groupPageId)}
+            onEditVariant={(id) => openEditDialog(id)}
+            onRestock={(id) => openRestockDialog(id)}
+            onPrintLabels={(ids) => openLabelDialog(ids)}
+            onHistory={(id) => openDetailDialog(id, "history")}
+            onLots={(id) => openDetailDialog(id, "lots")}
+            onDelete={(product) => setDeleteProduct(product)}
+            onLoaded={setGroupPageDetail}
+          />
+        </>
+      ) : (
+      <>
       <PageHeader
         id="inventory-page-header"
         title={inventoryTitle}
@@ -1930,11 +2125,11 @@ export default function Inventory() {
                   role="button"
                   tabIndex={0}
                   className="flex w-full cursor-pointer items-center gap-3 text-left"
-                  onClick={() => openDetailDialog(item.id, "overview")}
+                  onClick={() => openItem(item)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
-                      openDetailDialog(item.id, "overview");
+                      openItem(item);
                     }
                   }}
                 >
@@ -1963,7 +2158,9 @@ export default function Inventory() {
                       ) : null}
                       {item.isVariantGroup ? (
                         <span className="ml-2 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
-                          {t("inventory.variants.groupTag")}
+                          {item.variantCount
+                            ? t("inventory.group.variantCount", { count: item.variantCount })
+                            : t("inventory.variants.groupTag")}
                         </span>
                       ) : null}
                       {item.variantText ? (
@@ -2060,13 +2257,32 @@ export default function Inventory() {
                     id={getInventoryItemActionId("view", item.id)}
                     className="btn-secondary min-h-10 min-w-0 flex-1 justify-center gap-1.5 px-2.5 text-center text-xs leading-tight"
                     type="button"
-                    onClick={() => openDetailDialog(item.id, "overview")}
+                    onClick={() => openItem(item)}
                   >
                     <Eye size={15} className="shrink-0" />
                     <span className="truncate">
-                      {t("inventory.viewDetails") || "View"}
+                      {item.isVariantGroup
+                        ? t("inventory.group.open")
+                        : t("inventory.viewDetails") || "View"}
                     </span>
                   </button>
+                  {item.isVariantGroup ? (
+                    <button
+                      id={getInventoryItemActionId("variants", item.id)}
+                      className="btn-ghost min-h-10 min-w-0 flex-1 justify-center gap-1.5 px-2.5 text-center text-xs leading-tight"
+                      type="button"
+                      aria-expanded={expandedGroups.has(String(item.id))}
+                      aria-controls={`inventory-variants-${item.id}-mobile`}
+                      onClick={() => toggleGroupRow(item.id)}
+                    >
+                      <ChevronRight
+                        size={15}
+                        aria-hidden="true"
+                        className={`shrink-0 transition-transform ${expandedGroups.has(String(item.id)) ? "rotate-90" : ""}`}
+                      />
+                      <span className="truncate">{t("inventory.variants.title")}</span>
+                    </button>
+                  ) : null}
                   {canManageInventory && isRestockableProduct(item) ? (
                     <button
                       id={getInventoryItemActionId("restock", item.id)}
@@ -2089,16 +2305,20 @@ export default function Inventory() {
                             },
                           ]
                         : []),
-                      {
-                        label: t("inventory.detail.history") || "History",
-                        icon: History,
-                        onClick: () => openDetailDialog(item.id, "history"),
-                      },
-                      {
-                        label: t("inventory.detail.lots") || "Stock lots",
-                        icon: Layers,
-                        onClick: () => openDetailDialog(item.id, "lots"),
-                      },
+                      ...(item.isVariantGroup
+                        ? []
+                        : [
+                            {
+                              label: t("inventory.detail.history") || "History",
+                              icon: History,
+                              onClick: () => openDetailDialog(item.id, "history"),
+                            },
+                            {
+                              label: t("inventory.detail.lots") || "Stock lots",
+                              icon: Layers,
+                              onClick: () => openDetailDialog(item.id, "lots"),
+                            },
+                          ]),
                       ...(canPrintLabels && !item.isVariantGroup
                         ? [
                             {
@@ -2122,6 +2342,11 @@ export default function Inventory() {
                     ]}
                   />
                 </div>
+                {item.isVariantGroup && expandedGroups.has(String(item.id)) ? (
+                  <div className="mt-2.5">
+                    {renderVariantQuickList(item, "mobile")}
+                  </div>
+                ) : null}
               </div>
             ))
           )}
@@ -2174,13 +2399,35 @@ export default function Inventory() {
                 </tr>
               ) : (
                 pagedItems.map((item) => (
+                  <Fragment key={item.id}>
                   <tr
-                    key={item.id}
                     id={getInventoryItemRowId(item.id)}
                     className="border-t border-secondary-200/70"
                   >
                     <td className="py-3">
                       <div className="flex items-center gap-3">
+                        {anyGroupOnPage ? (
+                          item.isVariantGroup ? (
+                            <button
+                              id={getInventoryItemActionId("variants", item.id)}
+                              type="button"
+                              className="btn-ghost -ml-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg !p-0"
+                              aria-expanded={expandedGroups.has(String(item.id))}
+                              aria-controls={`inventory-variants-${item.id}-desktop`}
+                              aria-label={`${expandedGroups.has(String(item.id)) ? t("inventory.group.hideVariants") : t("inventory.group.showVariants")}: ${item.name}`}
+                              title={expandedGroups.has(String(item.id)) ? t("inventory.group.hideVariants") : t("inventory.group.showVariants")}
+                              onClick={() => toggleGroupRow(item.id)}
+                            >
+                              <ChevronRight
+                                size={16}
+                                aria-hidden="true"
+                                className={`shrink-0 transition-transform ${expandedGroups.has(String(item.id)) ? "rotate-90" : ""}`}
+                              />
+                            </button>
+                          ) : (
+                            <span className="-ml-1 h-9 w-9 shrink-0" aria-hidden="true" />
+                          )
+                        ) : null}
                         {item.imageUrl ? (
                           <img
                             src={item.imageUrl}
@@ -2197,15 +2444,15 @@ export default function Inventory() {
                           <button
                             type="button"
                             className="text-left"
-                            onClick={() =>
-                              openDetailDialog(item.id, "overview")
-                            }
+                            onClick={() => openItem(item)}
                           >
                             <p className="font-semibold text-ink hover:text-primary dark:text-white">
                               {item.name}
                               {item.isVariantGroup ? (
                                 <span className="ml-2 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-primary">
-                                  {t("inventory.variants.groupTag")}
+                                  {item.variantCount
+                            ? t("inventory.group.variantCount", { count: item.variantCount })
+                            : t("inventory.variants.groupTag")}
                                 </span>
                               ) : null}
                               {item.variantText ? (
@@ -2280,6 +2527,11 @@ export default function Inventory() {
                     ) : null}
                     <td className="py-3 text-right">
                       {item.quantity.toFixed(2)} {item.unit || ""}
+                      {item.isVariantGroup && item.variantCount ? (
+                        <span className="block text-[11px] text-secondary-500">
+                          {t("inventory.group.inVariants", { count: item.variantCount })}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="py-3 text-right">
                       <div className="flex justify-end gap-2">
@@ -2289,14 +2541,17 @@ export default function Inventory() {
                               label:
                                 t("inventory.viewDetails") || "View details",
                               icon: Eye,
-                              onClick: () =>
-                                openDetailDialog(item.id, "overview"),
+                              onClick: () => openItem(item),
                             },
-                            {
-                              label: t("inventory.detail.lots") || "Stock lots",
-                              icon: Layers,
-                              onClick: () => openDetailDialog(item.id, "lots"),
-                            },
+                            ...(item.isVariantGroup
+                              ? []
+                              : [
+                                  {
+                                    label: t("inventory.detail.lots") || "Stock lots",
+                                    icon: Layers,
+                                    onClick: () => openDetailDialog(item.id, "lots"),
+                                  },
+                                ]),
                             ...(canPrintLabels && !item.isVariantGroup
                               ? [
                                   {
@@ -2306,12 +2561,16 @@ export default function Inventory() {
                                   },
                                 ]
                               : []),
-                            {
-                              label: t("inventory.detail.history") || "History",
-                              icon: History,
-                              onClick: () =>
-                                openDetailDialog(item.id, "history"),
-                            },
+                            ...(item.isVariantGroup
+                              ? []
+                              : [
+                                  {
+                                    label: t("inventory.detail.history") || "History",
+                                    icon: History,
+                                    onClick: () =>
+                                      openDetailDialog(item.id, "history"),
+                                  },
+                                ]),
                             ...(canManageInventory && isRestockableProduct(item)
                               ? [
                                   {
@@ -2346,6 +2605,14 @@ export default function Inventory() {
                       </div>
                     </td>
                   </tr>
+                  {item.isVariantGroup && expandedGroups.has(String(item.id)) ? (
+                    <tr>
+                      <td colSpan={canViewPurchasePrice ? 9 : 8} className="pb-3 pl-12 pr-1">
+                        {renderVariantQuickList(item, "desktop")}
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 ))
               )}
             </tbody>
@@ -2365,6 +2632,8 @@ export default function Inventory() {
           />
         </div>
       </div>
+      </>
+      )}
 
       <Dialog
         isOpen={isRestockOpen}
@@ -3364,6 +3633,7 @@ export default function Inventory() {
           invalidateProducts(listParams);
           fetchProducts(listParams, true).catch(() => {});
           fetchStats();
+          if (updated.parentProductId) refreshVariantViews();
         }}
       />
 
