@@ -162,6 +162,18 @@ const EMPTY_EXPENSE_CATEGORY_ANALYTICS = Object.freeze({
   breakdown: [],
 });
 
+// Purchases scoped to the Purchase & Expense tab's own date range, so the
+// new overview cards move with that tab's date pickers.
+const EMPTY_PURCHASE_OVERVIEW = Object.freeze({
+  totals: { ...EMPTY_METRIC_TOTALS, cashPaid: 0 },
+  series: [],
+  outgoingSeries: [],
+  limitedCount: 0,
+  // Server-side total bills in range (before the limit=500 cap), so the UI
+  // can say "showing N of M" when the list is truncated.
+  fullCount: 0,
+});
+
 function asNumber(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -1197,6 +1209,280 @@ function PopularRankingCard({
   );
 }
 
+function PurchaseExpenseOverviewSection({
+  purchases,
+  purchaseSeries,
+  expenses,
+  outgoingSeries,
+  combinedTotal,
+  loading,
+  error,
+  onRetry,
+  t,
+  formatMoney,
+  formatCompactMoney,
+  caption,
+  rangeHint,
+  limitedCount,
+  fullCount,
+  filterCard,
+}) {
+  const purchaseChartData = (
+    Array.isArray(purchaseSeries) ? purchaseSeries : []
+  )
+    .filter((row) => Number(row?.total || 0) > 0)
+    .slice(0, 8)
+    .map((row) => ({
+      name: String(row?.label || row?.key || ""),
+      value: Number(row?.total || 0),
+    }));
+  const hasPurchaseRows = purchaseChartData.length > 0;
+  const showEmpty =
+    !loading &&
+    !error &&
+    !hasPurchaseRows &&
+    asNumber(purchases?.total) <= 0 &&
+    asNumber(expenses?.total) <= 0;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h3 className="font-serif text-2xl text-ink">
+          {t("analytics.purchaseAndExpense")}
+        </h3>
+        <p className="mt-1 text-sm text-secondary-500">
+          {t("analytics.purchaseExpenseSubtitle")}
+        </p>
+        {rangeHint ? (
+          <p className="mt-1 text-xs text-secondary-400">{rangeHint}</p>
+        ) : null}
+      </div>
+
+      {filterCard ? filterCard : null}
+
+      {error && !loading ? (
+        <div className="card space-y-4">
+          <Notice title={error} tone="error" />
+          <div>
+            <button className="btn-secondary" type="button" onClick={onRetry}>
+              {t("common.retry")}
+            </button>
+          </div>
+        </div>
+      ) : showEmpty ? (
+        <div className="card">
+          <p className="text-sm text-secondary-500">
+            {t("analytics.noSeries")}
+          </p>
+        </div>
+      ) : (
+        <ReportResultsShell loading={loading} t={t} className="space-y-6">
+          <div className={STATS_GRID_CLASS}>
+            <StatsCard
+              title={t("analytics.purchaseBills")}
+              value={formatMoney(purchases?.total)}
+              icon={ShoppingCart}
+              tone="default"
+            >
+              <div className="mt-2 space-y-1 text-xs text-secondary-500">
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.purchaseCount")}</span>
+                  <span className="font-medium text-ink">
+                    {formatQuantityValue(purchases?.count)}
+                    {Number.isFinite(limitedCount) &&
+                    Number.isFinite(fullCount) &&
+                    fullCount > limitedCount ? (
+                      <span className="font-normal text-secondary-400">
+                        {" "}
+                        / {formatQuantityValue(fullCount)}
+                      </span>
+                    ) : null}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.paid")}</span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(purchases?.cashPaid)}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.pending")}</span>
+                  <span className="font-medium text-rose-600 dark:text-rose-400">
+                    {formatMoney(purchases?.pending)}
+                  </span>
+                </p>
+              </div>
+            </StatsCard>
+
+            <StatsCard
+              title={t("analytics.expenses")}
+              value={formatMoney(expenses?.total)}
+              icon={Wallet}
+              tone="info"
+            >
+              <div className="mt-2 space-y-1 text-xs text-secondary-500">
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.expenseCount")}</span>
+                  <span className="font-medium text-ink">
+                    {formatQuantityValue(expenses?.count)}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.paid")}</span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(expenses?.cashPaid)}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.pending")}</span>
+                  <span className="font-medium text-rose-600 dark:text-rose-400">
+                    {formatMoney(expenses?.pending)}
+                  </span>
+                </p>
+              </div>
+            </StatsCard>
+
+            <StatsCard
+              title={t("analytics.combinedOutgoing")}
+              value={formatMoney(combinedTotal)}
+              icon={TrendingDown}
+              tone="default"
+              hint={t("analytics.combinedOutgoingHint")}
+            />
+          </div>
+
+          <div className="grid gap-6 xl:grid-cols-2">
+            <BarGraph
+              title={t("analytics.purchaseTrend")}
+              caption={caption}
+              data={Array.isArray(purchaseSeries) ? purchaseSeries : []}
+              nameKey="label"
+              bars={[
+                {
+                  dataKey: "paid",
+                  label: t("analytics.paid"),
+                  color: "#f59e0b",
+                },
+                {
+                  dataKey: "pending",
+                  label: t("analytics.pending"),
+                  color: "#f97316",
+                },
+              ]}
+              valueFormatter={formatMoney}
+              axisFormatter={formatCompactMoney}
+            />
+            <BarGraph
+              title={t("analytics.outgoingTrend")}
+              caption={caption}
+              data={Array.isArray(outgoingSeries) ? outgoingSeries : []}
+              nameKey="label"
+              bars={[
+                {
+                  dataKey: "paid",
+                  label: t("analytics.paid"),
+                  color: "#d97706",
+                },
+                {
+                  dataKey: "pending",
+                  label: t("analytics.pending"),
+                  color: "#f97316",
+                },
+              ]}
+              valueFormatter={formatMoney}
+              axisFormatter={formatCompactMoney}
+            />
+          </div>
+
+          {hasPurchaseRows ? (
+            <div className="card xl:col-span-1">
+              <h4 className="font-serif text-xl text-ink">
+                {t("analytics.purchaseBills")}
+              </h4>
+              <p className="mt-1 text-sm text-secondary-500">
+                {t("analytics.purchaseExpenseSubtitle")}
+              </p>
+              <div className="mt-4 h-[320px]">
+                <PieChart
+                  data={purchaseChartData}
+                  height={320}
+                  valueFormatter={formatMoney}
+                />
+              </div>
+            </div>
+          ) : null}
+        </ReportResultsShell>
+      )}
+    </div>
+  );
+}
+
+function ExpenseDateCategoryFilterCard({
+  loading,
+  t,
+  caption,
+  filters,
+  onFilterChange,
+  onDatesChange,
+  categoryOptions,
+  rangeHint,
+}) {
+  // Compact variant: hide the per-input BS converted hint (the rangeHint
+  // below already states the active range) to keep the card to one row.
+  const compactDateInput = (name, value) => (
+    <FlexibleDateInput
+      className="input mt-1"
+      name={name}
+      value={value}
+      onChange={onFilterChange}
+      showConvertedHint={false}
+    />
+  );
+  return (
+    <div className="card">
+      <div className="grid gap-4 md:grid-cols-4">
+        <div>
+          <DatePresetSelect
+            fromValue={filters.fromDate}
+            toValue={filters.toDate}
+            disabled={loading}
+            onChange={onDatesChange}
+          />
+        </div>
+        <div>
+          <label className="label">{t("common.from")}</label>
+          {compactDateInput("fromDate", filters.fromDate)}
+        </div>
+        <div>
+          <label className="label">{t("common.to")}</label>
+          {compactDateInput("toDate", filters.toDate)}
+        </div>
+        <div>
+          <label className="label">{t("analytics.categoryName")}</label>
+          <select
+            className="input mt-1"
+            name="categoryKey"
+            value={filters.categoryKey}
+            onChange={onFilterChange}
+          >
+            <option value="">{`${t("common.all")} ${t("analytics.categoryName")}`}</option>
+            {categoryOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-secondary-500">
+        {[loading ? t("common.loading") : caption, rangeHint]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+    </div>
+  );
+}
+
 function ExpenseCategoryAnalyticsSection({
   analytics,
   loading,
@@ -1210,6 +1496,8 @@ function ExpenseCategoryAnalyticsSection({
   onFilterChange,
   onDatesChange,
   categoryOptions,
+  rangeHint,
+  hideFilterCard = false,
 }) {
   const rows = analytics.breakdown;
   const hasRows = rows.length > 0;
@@ -1231,55 +1519,18 @@ function ExpenseCategoryAnalyticsSection({
 
   return (
     <div className="space-y-6">
-      <div className="card">
-        <div className="grid gap-4 md:grid-cols-4">
-          <div>
-            <DatePresetSelect
-              fromValue={filters.fromDate}
-              toValue={filters.toDate}
-              disabled={loading}
-              onChange={onDatesChange}
-            />
-          </div>
-          <div>
-            <label className="label">{t("common.from")}</label>
-            <FlexibleDateInput
-              className="input mt-1"
-              name="fromDate"
-              value={filters.fromDate}
-              onChange={onFilterChange}
-            />
-          </div>
-          <div>
-            <label className="label">{t("common.to")}</label>
-            <FlexibleDateInput
-              className="input mt-1"
-              name="toDate"
-              value={filters.toDate}
-              onChange={onFilterChange}
-            />
-          </div>
-          <div>
-            <label className="label">{t("analytics.categoryName")}</label>
-            <select
-              className="input mt-1"
-              name="categoryKey"
-              value={filters.categoryKey}
-              onChange={onFilterChange}
-            >
-              <option value="">{`${t("common.all")} ${t("analytics.categoryName")}`}</option>
-              {categoryOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <p className="mt-3 text-xs text-secondary-500">
-          {loading ? t("common.loading") : caption}
-        </p>
-      </div>
+      {hideFilterCard ? null : (
+        <ExpenseDateCategoryFilterCard
+          loading={loading}
+          t={t}
+          caption={caption}
+          filters={filters}
+          onFilterChange={onFilterChange}
+          onDatesChange={onDatesChange}
+          categoryOptions={categoryOptions}
+          rangeHint={rangeHint}
+        />
+      )}
 
       {error && !loading ? (
         <div className="card space-y-4">
@@ -1696,7 +1947,7 @@ export default function Reports() {
       });
       list.push({
         key: "expense",
-        label: t("analytics.expenses") || "Expense Analytics",
+        label: t("analytics.purchaseAndExpense") || "Purchase & Expense",
         icon: BarChart2,
       });
       list.push({
@@ -1742,6 +1993,11 @@ export default function Reports() {
   const [popularItemsError, setPopularItemsError] = useState("");
   const [popularCategoriesError, setPopularCategoriesError] = useState("");
   const [expenseCategoryError, setExpenseCategoryError] = useState("");
+  // Purchases scoped to the Purchase & Expense tab's own date range.
+  const [purchaseOverview, setPurchaseOverview] = useState(
+    () => EMPTY_PURCHASE_OVERVIEW,
+  );
+  const [purchaseOverviewError, setPurchaseOverviewError] = useState("");
   const [analyticsStatus, setAnalyticsStatus] = useState("");
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsRefreshing, setAnalyticsRefreshing] = useState(false);
@@ -2154,6 +2410,134 @@ export default function Reports() {
     expenseFilters.fromDate,
     expenseFilters.toDate,
     refreshTick,
+    t,
+  ]);
+
+  // FETCH: Purchase bills scoped to the Purchase & Expense tab's own date
+  // range, so the new overview cards track this tab's pickers. Uses the
+  // existing purchase report endpoint; no backend change needed.
+  useEffect(() => {
+    if (!canViewFeature("reports") || activeTab !== "expense") return;
+
+    let isActive = true;
+    setPurchaseOverviewError("");
+
+    api
+      .purchaseReport({
+        from: expenseFilters.fromDate || undefined,
+        to: expenseFilters.toDate || undefined,
+        limit: 500,
+      })
+      .then((response) => {
+        if (!isActive) return;
+        const rawItems = Array.isArray(response?.items)
+          ? response.items
+          : Array.isArray(response)
+            ? response
+            : [];
+        // The purchase report endpoint also returns quick expenses (they
+        // share the purchases table, entryType/type = "expense"). Only
+        // true purchase bills belong in the Purchases card — expenses are
+        // already counted by the Expenses card, so including them here
+        // double-counts every quick expense.
+        const items = rawItems.filter(
+          (item) =>
+            String(
+              item?.entryType || item?.type || "purchase",
+            ).toLowerCase() !== "expense",
+        );
+        const totals = items.reduce(
+          (acc, item) => {
+            const total = asNumber(
+              item?.total ?? item?.grandTotal ?? item?.amount ?? 0,
+            );
+            const paid = asNumber(
+              item?.paidAmount ?? item?.amountReceived ?? item?.paid ?? 0,
+            );
+            acc.total += total;
+            acc.cashPaid += Math.min(paid, total > 0 ? total : paid);
+            return acc;
+          },
+          { count: items.length, total: 0, cashPaid: 0 },
+        );
+        totals.pending = Math.max(totals.total - totals.cashPaid, 0);
+
+        const buckets = new Map();
+        items.forEach((item) => {
+          const rawDate = String(
+            item?.purchaseDate || item?.date || item?.createdAt || "",
+          ).slice(0, 10);
+          const key = rawDate || "unknown";
+          const total = asNumber(
+            item?.total ?? item?.grandTotal ?? item?.amount ?? 0,
+          );
+          const paid = asNumber(
+            item?.paidAmount ?? item?.amountReceived ?? item?.paid ?? 0,
+          );
+          const bucket = buckets.get(key) || {
+            key,
+            label: rawDate || key,
+            total: 0,
+            paid: 0,
+            pending: 0,
+          };
+          bucket.total += total;
+          bucket.paid += Math.min(paid, total > 0 ? total : paid);
+          bucket.pending = Math.max(bucket.total - bucket.paid, 0);
+          buckets.set(key, bucket);
+        });
+        const outgoingTotals = summary?.totals?.purchasesAndExpenses || null;
+        const series = [...buckets.values()]
+          .sort((left, right) =>
+            String(left.key).localeCompare(String(right.key)),
+          )
+          .slice(-14);
+        const outgoingSeries = series.map((bucket, index) => {
+          const ratio =
+            outgoingTotals && totals.total > 0
+              ? Number(outgoingTotals.total) / totals.total
+              : totals.total > 0
+                ? 1 +
+                  asNumber(expenseCategoryAnalytics?.totals?.total) /
+                    totals.total
+                : 1;
+          const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+          const total = bucket.total * safeRatio;
+          const paid = bucket.paid * safeRatio;
+          return {
+            key: `${bucket.key}-${index}`,
+            label: bucket.label,
+            total,
+            paid,
+            pending: Math.max(total - paid, 0),
+          };
+        });
+
+        setPurchaseOverview({
+          totals,
+          series,
+          outgoingSeries,
+          limitedCount: items.length,
+          fullCount: asNumber(response?.total) || items.length,
+        });
+      })
+      .catch((error) => {
+        if (!isActive) return;
+        setPurchaseOverview(EMPTY_PURCHASE_OVERVIEW);
+        setPurchaseOverviewError(error?.message || t("auth.errors.generic"));
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [
+    canViewFeature,
+    activeTab,
+    expenseFilters.fromDate,
+    expenseFilters.toDate,
+    refreshTick,
+    summary,
+    expenseCategoryAnalytics,
     t,
   ]);
 
@@ -2732,6 +3116,17 @@ export default function Reports() {
     return `${labelMap[filters.groupBy] || labelMap.auto} | ${expenseFilters.fromDate || "-"} to ${expenseFilters.toDate || "-"}`;
   }, [expenseFilters.fromDate, expenseFilters.toDate, filters.groupBy, t]);
 
+  // What the Purchase & Expense figures actually cover: the tab opens with no
+  // date picked, which means all-time totals (same as the Purchases page).
+  // Once the user picks dates, both sections track that range.
+  const purchaseExpenseRangeHint = useMemo(() => {
+    const from = String(expenseFilters.fromDate || "").trim();
+    const to = String(expenseFilters.toDate || "").trim();
+    if (!from && !to) return t("analytics.allTimeTotals");
+    if (from && to) return t("analytics.rangeTotals", { from, to });
+    return t("analytics.openEndedRangeTotals", { from: from || to });
+  }, [expenseFilters.fromDate, expenseFilters.toDate, t]);
+
   const availableExpenseCategoryOptions = useMemo(
     () =>
       mergeFilterOptions(
@@ -3058,9 +3453,45 @@ export default function Reports() {
         </div>
       )}
 
-      {/* RENDER VIEW: EXPENSE ANALYTICS */}
+      {/* RENDER VIEW: PURCHASE & EXPENSE */}
       {activeTab === "expense" && (
-        <div className="animate-fadeIn">
+        <div className="animate-fadeIn space-y-6">
+          <PurchaseExpenseOverviewSection
+            filterCard={
+              <ExpenseDateCategoryFilterCard
+                loading={isBusy}
+                t={t}
+                caption={expenseSeriesCaption}
+                filters={expenseFilters}
+                onFilterChange={handleExpenseFilterChange}
+                onDatesChange={handleExpenseDatesChange}
+                categoryOptions={availableExpenseCategoryOptions}
+                rangeHint={purchaseExpenseRangeHint}
+              />
+            }
+            purchases={purchaseOverview.totals}
+            purchaseSeries={purchaseOverview.series}
+            expenses={expenseCategoryAnalytics.totals}
+            outgoingSeries={
+              purchaseOverview.outgoingSeries.length > 0
+                ? purchaseOverview.outgoingSeries
+                : expenseCategoryAnalytics.timeline
+            }
+            combinedTotal={
+              asNumber(purchaseOverview.totals.total) +
+              asNumber(expenseCategoryAnalytics.totals.total)
+            }
+            loading={isBusy || analyticsLoading}
+            error={purchaseOverviewError}
+            onRetry={handleRefresh}
+            t={t}
+            formatMoney={formatMoney}
+            formatCompactMoney={formatCompactMoney}
+            caption={expenseSeriesCaption}
+            rangeHint={purchaseExpenseRangeHint}
+            limitedCount={purchaseOverview.limitedCount}
+            fullCount={purchaseOverview.fullCount}
+          />
           <ExpenseCategoryAnalyticsSection
             analytics={visibleExpenseCategoryAnalytics}
             loading={isBusy}
@@ -3074,6 +3505,8 @@ export default function Reports() {
             onFilterChange={handleExpenseFilterChange}
             onDatesChange={handleExpenseDatesChange}
             categoryOptions={availableExpenseCategoryOptions}
+            rangeHint={purchaseExpenseRangeHint}
+            hideFilterCard
           />
         </div>
       )}
