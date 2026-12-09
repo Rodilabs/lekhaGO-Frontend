@@ -2321,21 +2321,33 @@ export default function Reports() {
   // Calculations for Ledger UI
   const statementRows = useMemo(
     () =>
-      ledger.items.map((row) => ({
-        ...row,
-        referenceDisplay: formatLedgerText(row.referenceNo),
-        partyDisplay: formatLedgerText(row.partyName),
-        noteDisplay: formatLedgerNote(row.note, t),
-        typeMeta: getLedgerTypeMeta(row.type, t),
-        paymentDisplay: hasPaymentTypeData(row)
-          ? getPaymentTypeDisplay(row, {
-              cashLabel: t("payments.cash"),
-              bankLabel: t("payments.bank"),
-              balancePrefix: t("payments.balancePrefix"),
-              formatMoney: (amount) => formatMoney(amount),
-            })
-          : { label: "-", balanceText: "" },
-      })),
+      ledger.items.map((row) => {
+        const isPaymentRow =
+          row.type === "payment_in" || row.type === "payment_out";
+        return {
+          ...row,
+          // Payment In/Out rarely carry an invoice-style reference or a
+          // resolved party name. A "-" placeholder there reads like missing
+          // data, so leave the cell empty instead. Sales/purchases keep the
+          // existing "-" placeholder untouched.
+          referenceDisplay:
+            String(row.referenceNo ?? "").trim() ||
+            (isPaymentRow ? "" : formatLedgerText(row.referenceNo)),
+          partyDisplay:
+            String(row.partyName ?? "").trim() ||
+            (isPaymentRow ? "" : formatLedgerText(row.partyName)),
+          noteDisplay: formatLedgerNote(row.note, t),
+          typeMeta: getLedgerTypeMeta(row.type, t),
+          paymentDisplay: hasPaymentTypeData(row)
+            ? getPaymentTypeDisplay(row, {
+                cashLabel: t("payments.cash"),
+                bankLabel: t("payments.bank"),
+                balancePrefix: t("payments.balancePrefix"),
+                formatMoney: (amount) => formatMoney(amount),
+              })
+            : { label: isPaymentRow ? "" : "-", balanceText: "" },
+        };
+      }),
     [ledger.items, t],
   );
 

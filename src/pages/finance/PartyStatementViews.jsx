@@ -20,8 +20,13 @@ export function StatementParticulars({ row, showParty, hideType = false }) {
     .join(" · ");
   const referenceText = cleanDisplayText(row.referenceDisplay);
   const partyText = showParty ? cleanDisplayText(row.partyDisplay) : "";
+  const isPaymentRow = row?.type === "payment_in" || row?.type === "payment_out";
 
   if (!referenceText && !partyText && !meta) {
+    // Payment In/Out often have no invoice reference. A lone "-" reads like
+    // missing data, so render nothing instead. Sales/purchases keep the
+    // existing placeholder.
+    if (isPaymentRow) return null;
     return (
       <div className="min-w-0 space-y-0.5">
         <p className="font-medium leading-snug text-ink">-</p>
@@ -123,6 +128,7 @@ function StatementTableRow({
   getBalanceToneClass,
   interactive = false,
 }) {
+  const isPaymentRow = row?.type === "payment_in" || row?.type === "payment_out";
   return (
     <tr
       className={`align-top ${interactive ? "transition-colors hover:bg-mist/50 dark:hover:bg-slate-800/20" : ""}`}
@@ -138,7 +144,7 @@ function StatementTableRow({
           <p className="whitespace-pre-wrap break-words leading-snug">
             {row.noteDisplay}
           </p>
-        ) : (
+        ) : isPaymentRow ? null : (
           <span className="inline-block text-left text-secondary-300">-</span>
         )}
       </td>
