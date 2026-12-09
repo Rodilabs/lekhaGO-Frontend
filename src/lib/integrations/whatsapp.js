@@ -8,7 +8,33 @@ export function getWhatsAppLink(phoneNumber, message = '') {
     : `https://wa.me/${digits}`;
 }
 
-export function getDueWhatsAppMessage(name, dueAmount, fallbackMessage = 'Hello, Welcome to Rose Boutique and Creation') {
-  if (!dueAmount) return fallbackMessage;
-  return `Dear ${String(name || '').trim() || 'Customer'},\nYour due amount in Rose boutique is ${dueAmount}\nThank you for choosing Rose Boutique`;
+function clean(value) {
+  return String(value || '').trim();
+}
+
+// Picks the shop name and the owner's name for the active business.
+// Falls back to the logged-in user's name when the business has no owner name.
+export function getWhatsAppSender({ business, settings, user } = {}) {
+  return {
+    shopName: clean(settings?.companyName || business?.name || business?.businessName || settings?.businessName),
+    ownerName: clean(business?.ownerName || business?.owner?.name || user?.name),
+  };
+}
+
+export function getDueWhatsAppMessage(name, dueAmount, sender = {}) {
+  const shopName = clean(sender.shopName);
+  const ownerName = clean(sender.ownerName);
+  const signature = ownerName ? `\n- ${ownerName}${shopName ? `, ${shopName}` : ''}` : '';
+
+  if (!dueAmount) {
+    const greeting = shopName ? `Hello, Welcome to ${shopName}` : 'Hello';
+    return `${greeting}${signature}`;
+  }
+
+  const customer = clean(name) || 'Customer';
+  const dueLine = shopName
+    ? `Your due amount in ${shopName} is ${dueAmount}`
+    : `Your due amount is ${dueAmount}`;
+  const thanks = shopName ? `Thank you for choosing ${shopName}` : 'Thank you';
+  return `Dear ${customer},\n${dueLine}\n${thanks}${signature}`;
 }

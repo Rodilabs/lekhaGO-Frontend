@@ -14,6 +14,10 @@ vi.mock('../../lib/api', () => ({
   },
 }));
 
+vi.mock('@/hooks/useWhatsAppSender', () => ({
+  useWhatsAppSender: () => ({ shopName: 'Test Shop', ownerName: 'Test Owner' }),
+}));
+
 vi.mock('../../lib/i18n.jsx', () => ({
   useI18n: () => ({
     t: (key, params) => {

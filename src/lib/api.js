@@ -6,6 +6,11 @@ import {
 } from "./storage";
 import { normalizePopularAnalyticsResponse } from "./inventory/analyticsPopular";
 import { normalizeLedgerReportResponse } from "./money/ledger";
+import {
+  barcodeUnitType,
+  cleanBarcode,
+  findProductByBarcode,
+} from "./inventory/barcode";
 import { toQueryKey, toQueryString } from "./queryKey";
 import {
   normalizeStaffCollection,
@@ -449,6 +454,22 @@ function listCache(tags, ttlMs = CACHE_TTL.list, options = {}) {
   };
 }
 
+/** Anything that bills or collects a course fee touches these lists. */
+const STUDENT_MONEY_TAGS = [
+  "student",
+  "students",
+  "student-enrollments",
+  "student-courses",
+  "student-dues",
+  "student-roster",
+  "services",
+  "parties",
+  "party-statements",
+  "reports",
+  "dashboard",
+  "banks",
+];
+
 function mutationConfig(...tags) {
   // Callers pass detailTags() arrays inside the list, so flatten all the way down.
   return { invalidateTags: uniqueTags(tags.flat(Infinity)) };
@@ -491,6 +512,64 @@ function unwrapList(payload) {
   return findArray(payload, 0) || [];
 }
 
+// Set once the backend has answered that it has no /api/products/scan yet,
+// so later scans go straight to the search fallback.
+let productScanEndpointMissing = false;
+
+function toScanResult(product, code, matchedBy = "sku", unitType) {
+  if (!product || typeof product !== "object") return null;
+  return {
+    product,
+    matchedBy,
+    unitType:
+      unitType === "secondary" || unitType === "primary"
+        ? unitType
+        : barcodeUnitType(product, code),
+  };
+}
+
+// Finds the one product carrying a scanned code. Uses the backend's exact
+// /api/products/scan when it has one; otherwise searches products and keeps
+// only an exact item-code match, so a scan never adds the wrong item.
+async function scanProductByCode(rawCode) {
+  const code = cleanBarcode(rawCode);
+  if (!code) return null;
+
+  if (!productScanEndpointMissing) {
+    try {
+      const payload = await request(
+        `/api/products/scan?code=${encodeURIComponent(code)}`,
+        { method: "GET" },
+        { cache: { enabled: false } },
+      );
+      const product =
+        payload?.product || payload?.data?.product || payload?.item || null;
+      return toScanResult(product, code, payload?.matchedBy, payload?.unitType);
+    } catch (error) {
+      if (error?.unauthorized || error?.inactiveUser) throw error;
+      if (!error?.status) throw error;
+      if (error.status === 401 || error.status === 403) throw error;
+      if (error.payload?.errorCode === "PRODUCT_CODE_NOT_FOUND") return null;
+      // Anything else means this backend has no scan endpoint yet.
+      productScanEndpointMissing = true;
+    }
+  }
+
+  const searches = [
+    () => collectionRequest("/api/products", { search: code, limit: 25 }, { cache: { enabled: false } }),
+    () => collectionRequest("/api/products/lookup", { search: code, limit: 25 }, { cache: { enabled: false } }),
+  ];
+  for (const search of searches) {
+    const response = await search().catch((error) => {
+      if (!error?.status || error.status === 401 || error.status === 403) throw error;
+      return null;
+    });
+    const match = findProductByBarcode(response?.items || [], code);
+    if (match) return toScanResult(match, code);
+  }
+  return null;
+}
+
 export const api = {
   register: (data) =>
     request("/api/auth/register", {
@@ -499,6 +578,8 @@ export const api = {
     }),
   login: (data) =>
     request("/api/auth/login", { method: "POST", body: JSON.stringify(data) }),
+  google: (data) =>
+    request("/api/auth/google", { method: "POST", body: JSON.stringify(data) }),
   getCurrentUser: () =>
     request(
       "/api/auth/me",
@@ -882,6 +963,19 @@ export const api = {
       listCache(["product-stats", "products", "reports", "dashboard"], CACHE_TTL.short, {
         force: true,
       }),
+    ),
+  /**
+   * The product a scanned barcode belongs to, as
+   * `{ product, matchedBy, unitType }`, or null when no product has it.
+   */
+  scanProduct: (code) => scanProductByCode(code),
+  // Server-made item code. `format` is "item" (short code) or "ean13".
+  // Needs the barcodes=manage permission; otherwise the server answers 403.
+  nextProductCode: (format = "item") =>
+    request(
+      "/api/products/codes/next",
+      { method: "POST", body: JSON.stringify({ format }) },
+      { cache: { enabled: false } },
     ),
   lookupProducts: (params = {}) =>
     collectionRequest(
@@ -1707,6 +1801,20 @@ export const api = {
   // session so we never open an EventSource the server will just reject.
   getEventsStatus: () => request("/api/events/status"),
 
+  // Phone as a scanner for a PC (see lib/remoteScanner/relay.js). Never cached.
+  sendRemoteScanMessage: (message) =>
+    request(
+      "/api/remote-scan/messages",
+      { method: "POST", body: JSON.stringify(message) },
+      { cache: { enabled: false } },
+    ),
+  getRemoteScanMessages: ({ sessionId, after = 0 }) =>
+    request(
+      `/api/remote-scan/messages?${new URLSearchParams({ sessionId, after: String(after) })}`,
+      { cache: "no-store" },
+      { cache: { enabled: false } },
+    ),
+
   // --- Restaurant add-on (only call when hasRestaurantAddon) ---
   getProductRecipe: (productId) =>
     request(
@@ -2112,6 +2220,146 @@ export const api = {
     request("/api/hotel/guest-register", { params }),
   getHotelOccupancyReport: (params = {}) =>
     request("/api/hotel/reports/occupancy", { params }),
+
+  // --- Students & courses add-on (only call when hasStudentsAddon) ---
+  listStudents: (params = {}, options = {}) =>
+    listRequest(
+      "/api/students",
+      params,
+      listCache(["students"], CACHE_TTL.short, options),
+    ),
+  getStudent: (id, options = {}) =>
+    request(
+      `/api/students/${id}`,
+      {},
+      listCache(detailTags("student", id), CACHE_TTL.short, options),
+    ),
+  createStudent: (data) =>
+    request(
+      "/api/students",
+      { method: "POST", body: JSON.stringify(data) },
+      mutationConfig([...STUDENT_MONEY_TAGS]),
+    ),
+  updateStudent: (id, data) =>
+    request(
+      `/api/students/${id}`,
+      { method: "PATCH", body: JSON.stringify(data) },
+      mutationConfig([detailTags("student", id), "students", "parties"]),
+    ),
+  deleteStudent: (id) =>
+    request(
+      `/api/students/${id}`,
+      { method: "DELETE" },
+      mutationConfig([detailTags("student", id), "students"]),
+    ),
+  listStudentCourses: (params = {}, options = {}) =>
+    listRequest(
+      "/api/students/courses",
+      params,
+      listCache(["student-courses"], CACHE_TTL.short, options),
+    ),
+  getStudentCourse: (id, options = {}) =>
+    request(
+      `/api/students/courses/${id}`,
+      {},
+      listCache(detailTags("student-course", id), CACHE_TTL.short, options),
+    ),
+  createStudentCourse: (data) =>
+    request(
+      "/api/students/courses",
+      { method: "POST", body: JSON.stringify(data) },
+      mutationConfig(["student-courses"]),
+    ),
+  updateStudentCourse: (id, data) =>
+    request(
+      `/api/students/courses/${id}`,
+      { method: "PATCH", body: JSON.stringify(data) },
+      mutationConfig([detailTags("student-course", id), "student-courses"]),
+    ),
+  deleteStudentCourse: (id) =>
+    request(
+      `/api/students/courses/${id}`,
+      { method: "DELETE" },
+      mutationConfig([detailTags("student-course", id), "student-courses"]),
+    ),
+  listStudentShifts: (params = {}, options = {}) =>
+    listRequest(
+      "/api/students/shifts",
+      params,
+      listCache(["student-shifts"], CACHE_TTL.short, options),
+    ),
+  createStudentShift: (data) =>
+    request(
+      "/api/students/shifts",
+      { method: "POST", body: JSON.stringify(data) },
+      mutationConfig(["student-shifts"]),
+    ),
+  updateStudentShift: (id, data) =>
+    request(
+      `/api/students/shifts/${id}`,
+      { method: "PATCH", body: JSON.stringify(data) },
+      mutationConfig(["student-shifts", "student-roster"]),
+    ),
+  deleteStudentShift: (id) =>
+    request(
+      `/api/students/shifts/${id}`,
+      { method: "DELETE" },
+      mutationConfig(["student-shifts"]),
+    ),
+  listStudentEnrollments: (params = {}, options = {}) =>
+    listRequest(
+      "/api/students/enrollments",
+      params,
+      listCache(["student-enrollments"], CACHE_TTL.short, options),
+    ),
+  getStudentEnrollment: (id, options = {}) =>
+    request(
+      `/api/students/enrollments/${id}`,
+      {},
+      listCache(detailTags("student-enrollment", id), CACHE_TTL.short, options),
+    ),
+  createStudentEnrollment: (data) =>
+    request(
+      "/api/students/enrollments",
+      { method: "POST", body: JSON.stringify(data) },
+      mutationConfig([...STUDENT_MONEY_TAGS]),
+    ),
+  updateStudentEnrollment: (id, data) =>
+    request(
+      `/api/students/enrollments/${id}`,
+      { method: "PATCH", body: JSON.stringify(data) },
+      mutationConfig([
+        detailTags("student-enrollment", id),
+        "student",
+        "students",
+        "student-enrollments",
+        "student-courses",
+        "student-roster",
+        "student-dues",
+      ]),
+    ),
+  collectStudentFee: (enrollmentId, data) =>
+    request(
+      `/api/students/enrollments/${enrollmentId}/payments`,
+      { method: "POST", body: JSON.stringify(data) },
+      mutationConfig([detailTags("student-enrollment", enrollmentId), ...STUDENT_MONEY_TAGS]),
+    ),
+  getStudentDues: (params = {}, options = {}) =>
+    listRequest(
+      "/api/students/dues",
+      params,
+      listCache(["student-dues"], CACHE_TTL.short, options),
+    ),
+  getStudentRoster: (params = {}) =>
+    listRequest("/api/students/attendance/roster", params),
+  saveStudentAttendance: (data) =>
+    request(
+      "/api/students/attendance",
+      { method: "PUT", body: JSON.stringify(data) },
+      mutationConfig(["student", "student-attendance", "student-roster"]),
+    ),
+  listStudentAttendance: (params = {}) =>
+    listRequest("/api/students/attendance", params),
 };
 
 export { toQueryKey };

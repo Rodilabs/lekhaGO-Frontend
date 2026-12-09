@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, RefreshCw, ShieldAlert, WalletCards } from 'lucide-react';
+import { CalendarClock, Check, RefreshCw, ShieldAlert, WalletCards } from 'lucide-react';
 import Notice from '../ui/Notice.jsx';
 import ConfirmDialog from '../ui/ConfirmDialog.jsx';
 import TeamSeatUsagePanel from '../subscription/TeamSeatUsagePanel.jsx';
@@ -9,8 +9,11 @@ import { useAuth } from '../../lib/auth';
 import { todayISODate } from '../../lib/dates/datetime';
 import { useI18n } from '../../lib/i18n.jsx';
 import {
+  clearPaymentRequestSent,
   getPreferredBillingCycle,
+  getSentPaymentRequestPlan,
   getSubscriptionGuard,
+  markPaymentRequestSent,
   humanizeKey,
   normalizeSubscriptionPayload,
   sortAvailablePlans,
@@ -102,6 +105,18 @@ export default function SubscriptionSettingsPanel({ isOwner = false }) {
   const [confirmAction, setConfirmAction] = useState(null); // 'cancel' | 'reactivate' | 'clearPending'
   const [actionLoading, setActionLoading] = useState('');
   const [paymentLoading, setPaymentLoading] = useState(null);
+  const [sentRequestPlan, setSentRequestPlan] = useState(() => getSentPaymentRequestPlan(businessId));
+
+  useEffect(() => {
+    setSentRequestPlan(getSentPaymentRequestPlan(businessId));
+  }, [businessId]);
+
+  // Success messages fade out on their own after 3 seconds; errors stay until the next action.
+  useEffect(() => {
+    if (notice.type !== 'success' || !notice.message) return undefined;
+    const timer = setTimeout(() => setNotice({ type: 'info', message: '' }), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   const syncSubscription = useCallback((payload) => {
     const normalized = normalizeSubscriptionPayload(payload);
@@ -227,6 +242,10 @@ export default function SubscriptionSettingsPanel({ isOwner = false }) {
     && !canReactivateSubscription
   );
   const mutationBusy = Boolean(actionLoading || activePlanKey || paymentLoading);
+  const isRequestSentFor = (planKey) => Boolean(
+    planKey && sentRequestPlan === planKey && pendingChange?.key === planKey
+  );
+  const pendingRequestSent = isRequestSentFor(pendingChange?.key);
 
   const handleRefresh = async () => {
     setNotice({ type: 'info', message: '' });
@@ -239,6 +258,8 @@ export default function SubscriptionSettingsPanel({ isOwner = false }) {
     setNotice({ type: 'info', message: '' });
     try {
       const response = await api.updateSubscription({ clearPendingChange: true });
+      clearPaymentRequestSent(businessId);
+      setSentRequestPlan('');
       setConfirmAction(null);
       setNotice({
         type: 'success',
@@ -368,10 +389,12 @@ export default function SubscriptionSettingsPanel({ isOwner = false }) {
           // ignore
         }
         await loadSubscriptionSettings({ showSpinner: false });
-        
+
+        markPaymentRequestSent(businessId, activePlan.key);
+        setSentRequestPlan(activePlan.key);
         setNotice({
           type: 'success',
-          message: t('settingsPage.subscription.planSaved') || 'Your upgrade request has been submitted to the admin for approval.',
+          message: t('settingsPage.subscription.paymentRequestSent'),
         });
       }
     } catch (paymentError) {
@@ -599,13 +622,21 @@ export default function SubscriptionSettingsPanel({ isOwner = false }) {
               <button
                 type="button"
                 onClick={() => handleInitiatePayment('manual')}
-                disabled={Boolean(paymentLoading)}
-                className="flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-50"
+                disabled={Boolean(paymentLoading) || pendingRequestSent}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold shadow-sm transition ${
+                  pendingRequestSent
+                    ? 'cursor-not-allowed bg-secondary-200 text-secondary-500 dark:bg-slate-800 dark:text-slate-400'
+                    : 'bg-indigo-600 text-white hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-50'
+                }`}
               >
                 {paymentLoading ? (
                   <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                ) : pendingRequestSent ? (
+                  <Check size={14} aria-hidden />
                 ) : null}
-                Send Payment Request
+                {pendingRequestSent
+                  ? t('settingsPage.subscription.paymentRequestSentCta')
+                  : t('settingsPage.subscription.sendPaymentRequestCta')}
               </button>
             </div>
           </div>
@@ -635,6 +666,7 @@ export default function SubscriptionSettingsPanel({ isOwner = false }) {
               const isCurrentPlan = currentPlan?.key === plan.key;
               const isPendingPlan = pendingChange?.key === plan.key;
               const isSubmitting = activePlanKey === plan.key;
+              const requestSent = isRequestSentFor(plan.key);
 
               // Growth plan accent styles
               const isGrowth = plan.key === 'growth';
@@ -720,13 +752,21 @@ export default function SubscriptionSettingsPanel({ isOwner = false }) {
                       <button
                         type="button"
                         onClick={() => handleInitiatePayment('manual', plan)}
-                        disabled={Boolean(paymentLoading)}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 py-2.5 text-xs font-bold text-indigo-900 transition hover:bg-indigo-100/50 disabled:opacity-60"
+                        disabled={Boolean(paymentLoading) || requestSent}
+                        className={`flex w-full items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-bold transition ${
+                          requestSent
+                            ? 'cursor-not-allowed border-secondary-200 bg-secondary-100 text-secondary-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                            : 'border-indigo-200 bg-indigo-50/50 text-indigo-900 hover:bg-indigo-100/50 disabled:opacity-60'
+                        }`}
                       >
                         {paymentLoading ? (
                           <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-900 border-t-transparent" />
+                        ) : requestSent ? (
+                          <Check size={14} aria-hidden />
                         ) : null}
-                        Send Payment Request
+                        {requestSent
+                          ? t('settingsPage.subscription.paymentRequestSentCta')
+                          : t('settingsPage.subscription.sendPaymentRequestCta')}
                       </button>
                     ) : (
                       <button

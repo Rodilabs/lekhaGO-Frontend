@@ -101,6 +101,7 @@ export default function Settings() {
   const subscriptionGuard = getSubscriptionGuard(subscription);
   const subscriptionState = getSubscriptionStatusState(subscription);
   const generalLocked = isOwner && !canManageFeature('general-settings');
+  const isPersonalFree = Boolean(subscription?.isPersonalFree);
 
   const tabs = useMemo(() => {
     const nextTabs = [];
@@ -184,7 +185,8 @@ export default function Settings() {
       });
     }
     
-    if (canManageFeature('subscription')) {
+    // Personal workspaces are always free, so there are no plans to manage.
+    if (canManageFeature('subscription') && !isPersonalFree) {
       nextTabs.push({
         key: SUBSCRIPTION_SETTINGS_TAB,
         label: t('settingsPage.tabs.subscription'),
@@ -193,7 +195,7 @@ export default function Settings() {
     }
 
     return nextTabs;
-  }, [canManageFeature, canViewFeature, generalLocked, isOwner, t]);
+  }, [canManageFeature, canViewFeature, generalLocked, isOwner, isPersonalFree, t]);
 
   const requestedTab = searchParams.get('tab');
   const companyTabs = useMemo(
@@ -374,7 +376,8 @@ export default function Settings() {
       ? form.logoUrl
       : `${API_BASE}${form.logoUrl}`
     : null;
-  const planLabel = subscription?.currentPlan?.label
+  const planLabel = (isPersonalFree ? t('workspaces.personalFreePlan') : '')
+    || subscription?.currentPlan?.label
     || (subscription?.access?.planKey ? humanizeKey(subscription.access.planKey) : t('settingsPage.overview.noPlan'));
   const planHint = subscriptionState.isTrialActive && typeof subscriptionState.trial?.daysRemaining === 'number'
     ? t('settingsPage.overview.planTrialHint', { count: subscriptionState.trial.daysRemaining })
@@ -453,7 +456,7 @@ export default function Settings() {
   ];
 
   return (
-    <div className="min-w-0 space-y-6 overflow-x-hidden">
+    <div className="min-w-0 space-y-6 overflow-x-clip">
       <PageHeader title={t('settingsPage.title')} subtitle={activeTabMeta?.description || t('settingsPage.subtitle')} />
 
       <section className={STATS_GRID_CLASS}>

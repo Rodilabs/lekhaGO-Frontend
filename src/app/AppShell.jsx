@@ -1,4 +1,4 @@
-import { Suspense } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n.jsx';
@@ -6,6 +6,7 @@ import { useBusinessSettings } from '../lib/business/businessSettings';
 import Sidebar from '../components/layout/Sidebar';
 import Topbar from '../components/layout/Topbar';
 import MobileNav from '../components/layout/MobileNav';
+import PullToRefresh from '../components/layout/PullToRefresh';
 import Notice from '../components/ui/Notice';
 import RouteFallback from '../components/layout/RouteFallback';
 import SubscriptionStatusBanner, { formatSubscriptionStatusDate } from '../components/subscription/SubscriptionStatusBanner.jsx';
@@ -13,7 +14,9 @@ import { isOwnStaffMembership } from '../lib/accessControl';
 import { hasUnverifiedEmail, isStaffActivationRequired } from '../lib/authFlow';
 import { getSubscriptionGuard, getSubscriptionStatusState } from '../lib/subscription';
 import { buildSettingsTabPath, ORDER_ATTRIBUTES_SETTINGS_TAB, SUBSCRIPTION_SETTINGS_TAB } from '../lib/business/settingsTabs';
-import { useSSE } from '../hooks/useSSE';
+import { broadcastStaleData, useSSE } from '../hooks/useSSE';
+import { APP_REFRESH_EVENT } from '../lib/pwa';
+import StudentsRoute from '../components/students/StudentsRoute.jsx';
 import {
   canUseHotelApis,
   canUseRestaurantApis,
@@ -35,6 +38,7 @@ import {
   CafeOrders,
   CashierBilling,
   Dashboard,
+  PhoneScanner,
   HotelFrontDesk,
   HotelHousekeeping,
   HotelRooms,
@@ -54,9 +58,30 @@ import {
   Settings,
   Staff,
   StaffSalaryProfile,
+  StudentAttendance,
+  StudentAttendanceHistory,
+  StudentCourses,
+  StudentDetail,
+  StudentDues,
+  StudentEnrollmentRedirect,
+  StudentEnrollments,
+  StudentShifts,
+  Students,
   Tables,
   Tasks,
 } from './pages';
+
+const STUDENT_ROUTES = [
+  { path: 'students', need: 'students', Page: Students },
+  { path: 'students/attendance', need: 'attendance', Page: StudentAttendance },
+  { path: 'students/attendance/history', need: 'attendance', Page: StudentAttendanceHistory },
+  { path: 'students/dues', need: 'students', Page: StudentDues },
+  { path: 'students/enrollments', need: 'students', Page: StudentEnrollments },
+  { path: 'students/courses', need: 'students', Page: StudentCourses },
+  { path: 'students/shifts', need: 'attendance', Page: StudentShifts },
+  { path: 'students/enrollment/:enrollmentId', need: 'students', Page: StudentEnrollmentRedirect },
+  { path: 'students/:studentId', need: 'students', Page: StudentDetail },
+];
 
 function StaffOrPersonalProfileRoute() {
   const { role, accessControl } = useAuth();
@@ -77,6 +102,21 @@ function OwnOrManagedStaffSalaryRoute() {
       <StaffSalaryProfile />
     </SubscriptionFeatureRoute>
   );
+}
+
+// Live screens refresh themselves from server events and often hold an order
+// or cart in progress, so they are never reloaded from under the user.
+const LIVE_SCREEN_PREFIXES = ['/app/pos', '/app/billing', '/app/orders', '/app/kitchen', '/app/hotel', '/app/tables'];
+
+function canReloadScreenSafely(pathname = '') {
+  if (LIVE_SCREEN_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) return false;
+  // Any open dialog or full-screen overlay may hold a form being filled in.
+  if (document.querySelector('[role="dialog"], [aria-modal="true"], .fixed.inset-0')) return false;
+  const active = document.activeElement;
+  if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) {
+    return false;
+  }
+  return true;
 }
 
 function LedgerRedirect() {
@@ -158,14 +198,35 @@ export default function AppShell() {
           }
           : null;
   const routeNotice = location.state?.notice || null;
+  const [refreshKey, setRefreshKey] = useState(0);
+  // Pull-to-refresh: drop cached data and remount the open screen so it loads
+  // everything fresh from the server.
+  const handlePullRefresh = useCallback(() => {
+    broadcastStaleData('pull');
+    setRefreshKey((value) => value + 1);
+  }, []);
+
+  // Back from the background (or back online): reload the open screen too,
+  // unless that would throw away work in progress.
+  useEffect(() => {
+    const handleRefresh = (event) => {
+      if (event.detail?.reason === 'pull') return;
+      if (!canReloadScreenSafely(window.location.pathname)) return;
+      const scrollY = window.scrollY;
+      setRefreshKey((value) => value + 1);
+      window.setTimeout(() => window.scrollTo({ top: scrollY }), 700);
+    };
+    window.addEventListener(APP_REFRESH_EVENT, handleRefresh);
+    return () => window.removeEventListener(APP_REFRESH_EVENT, handleRefresh);
+  }, []);
 
   return (
-    <div className="gradient-bg min-h-[100dvh] overflow-x-hidden bg-mist text-ink md:h-screen md:overflow-hidden">
+    <div className="gradient-bg min-h-[100dvh] overflow-x-clip bg-mist text-ink md:h-screen md:overflow-hidden">
       <div className="flex min-h-[100dvh] max-w-full md:h-screen">
         <Sidebar />
-        <div className="flex min-h-[100dvh] min-w-0 flex-1 flex-col overflow-x-hidden md:ml-16 md:min-h-0 md:h-screen md:overflow-hidden">
+        <div className="flex min-h-[100dvh] min-w-0 flex-1 flex-col overflow-x-clip md:ml-16 md:min-h-0 md:h-screen md:overflow-hidden">
           <Topbar />
-          <main className="min-w-0 flex-1 overflow-x-hidden px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+88px)] md:min-h-0 md:overflow-y-auto md:px-6 md:py-8 md:pb-8">
+          <main className="min-w-0 flex-1 overflow-x-clip px-4 pt-4 pb-[calc(env(safe-area-inset-bottom)+92px)] md:min-h-0 md:overflow-y-auto md:px-6 md:py-8 md:pb-8">
             {!businessId ? (
               <div className="mb-6">
                 <Notice
@@ -229,7 +290,10 @@ export default function AppShell() {
                 />
               )}
             >
-              <ScopedRouteBoundary>
+              {/* Keyed on the workspace too: switching Personal ↔ Business
+                  remounts the open screen so its figures load for the new
+                  workspace straight away, without touching the filters. */}
+              <ScopedRouteBoundary key={`${businessId || 'none'}:${refreshKey}`}>
                 <Routes>
                   <Route path="/" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="dashboard"><Dashboard /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="products" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="inventory"><Navigate to="/app/inventory" replace /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
@@ -320,6 +384,21 @@ export default function AppShell() {
                       </EmailActivationRequiredRoute>
                     )}
                   />
+                  {STUDENT_ROUTES.map(({ path, need, Page }) => (
+                    <Route
+                      key={path}
+                      path={path}
+                      element={(
+                        <EmailActivationRequiredRoute>
+                          <RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}>
+                            <StudentsRoute need={need}>
+                              <Page />
+                            </StudentsRoute>
+                          </RoleGuard>
+                        </EmailActivationRequiredRoute>
+                      )}
+                    />
+                  ))}
                   <Route path="sales" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="sales"><Sales /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="pos" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="quickPos">{posPageElement}</SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route
@@ -336,6 +415,7 @@ export default function AppShell() {
                   />
                   <Route path="parties" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="parties"><Parties /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="tables" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="tables"><Tables /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
+                  <Route path="scanner" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKeys={['sales', 'quickPos', 'billing']}><PhoneScanner /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="billing" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKeys={['billing', 'sales', 'quickPos']}><CashierBilling /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route
                     path="tasks"
@@ -375,6 +455,7 @@ export default function AppShell() {
         </div>
       </div>
       <MobileNav />
+      <PullToRefresh onRefresh={handlePullRefresh} />
     </div>
   );
 }

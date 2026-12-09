@@ -22,7 +22,17 @@ const PERMISSION_KEYS = [
   'housekeeping',
   'attendance',
   'purchasePrice',
+  'barcodes',
+  'students',
+  'studentAttendance',
 ];
+
+/**
+ * Permissions only an owner (or platform admin) may give a staff member.
+ * The staff editor reads `ownerOnly` from GET /api/staff/meta; this list is
+ * only the fallback for when meta has not loaded or is from an older server.
+ */
+const DEFAULT_OWNER_ONLY_PERMISSION_KEYS = ['barcodes'];
 
 const ACCESS_LEVELS = ['none', 'view', 'manage'];
 const ACCESS_LEVEL_RANK = { none: 0, view: 1, manage: 2 };
@@ -38,6 +48,7 @@ const INVENTORY_DEPENDENT_PERMISSION_KEYS = [
   'purchases',
   'orders',
   'billing',
+  'barcodes',
 ];
 
 /**
@@ -54,6 +65,7 @@ const PARTY_DEPENDENT_PERMISSION_KEYS = [
 
 const CAFE_PERMISSION_KEYS = new Set(['tables', 'orders', 'billing', 'kitchen']);
 const HOTEL_PERMISSION_KEYS = new Set(['frontDesk', 'housekeeping']);
+const STUDENT_PERMISSION_KEYS = new Set(['students', 'studentAttendance']);
 
 /** Permission keys hidden from the staff permission editor unless cafe/hotel modules are on. */
 const STAFF_PERMISSION_UI_HIDDEN_KEYS = new Set([
@@ -64,6 +76,8 @@ const STAFF_PERMISSION_UI_HIDDEN_KEYS = new Set([
   'kitchen',
   'frontDesk',
   'housekeeping',
+  'students',
+  'studentAttendance',
 ]);
 
 /** Preferred display order for the staff permission editor. */
@@ -74,6 +88,7 @@ const STAFF_PERMISSION_UI_ORDER = [
   'services',
   'inventory',
   'purchasePrice',
+  'barcodes',
   'purchases',
   'quickExpenses',
   'parties',
@@ -89,15 +104,18 @@ const STAFF_PERMISSION_UI_ORDER = [
   'kitchen',
   'frontDesk',
   'housekeeping',
+  'students',
+  'studentAttendance',
 ];
 
 export const STAFF_PERMISSION_UI_GROUPS = [
   { id: 'operations', keys: ['dashboard', 'quickPos', 'sales', 'services', 'inventory', 'purchases', 'quickExpenses', 'parties', 'tasks'] },
-  { id: 'sensitive', keys: ['purchasePrice'] },
+  { id: 'sensitive', keys: ['purchasePrice', 'barcodes'] },
   { id: 'finance', keys: ['reports', 'banking'] },
   { id: 'team', keys: ['staff', 'attendance', 'settings'] },
   { id: 'cafe', keys: ['tables', 'orders', 'billing', 'kitchen'] },
   { id: 'hotel', keys: ['frontDesk', 'housekeeping'] },
+  { id: 'students', keys: ['students', 'studentAttendance'] },
 ];
 
 const FEATURE_PERMISSION_MAP = {
@@ -135,12 +153,17 @@ const FEATURE_PERMISSION_MAP = {
   hotel: 'frontDesk',
   attendance: 'attendance',
   purchasePrice: 'purchasePrice',
+  barcodes: 'barcodes',
+  students: 'students',
+  studentAttendance: 'studentAttendance',
 };
 
 const SUBSCRIPTION_FEATURE_ALIASES = {
   quickPos: 'sales',
   pos: 'sales',
   purchasePrice: 'inventory',
+  // The barcode generator is part of the Inventory menu for the client.
+  barcodes: 'inventory',
   analytics: 'reports',
   ledger: 'reports',
   banking: 'banks',
@@ -149,6 +172,10 @@ const SUBSCRIPTION_FEATURE_ALIASES = {
   housekeeping: 'services',
   hotel: 'services',
   rooms: 'services',
+  // The students add-on is switched on per business by a platform admin;
+  // plans do not gate it separately.
+  students: 'services',
+  studentAttendance: 'services',
 };
 
 function asObject(value) {
@@ -224,6 +251,7 @@ export function getRequiredPartiesAccessLevel(permissions) {
 export function getStaffPermissionUiFeatures(features = [], {
   includeCafeModules = false,
   includeHotelModules = false,
+  includeStudentModules = false,
 } = {}) {
   const byKey = new Map();
 
@@ -241,7 +269,10 @@ export function getStaffPermissionUiFeatures(features = [], {
 
     const isCafeKey = CAFE_PERMISSION_KEYS.has(permissionKey) || CAFE_PERMISSION_KEYS.has(rawKey);
     const isHotelKey = HOTEL_PERMISSION_KEYS.has(permissionKey) || HOTEL_PERMISSION_KEYS.has(rawKey);
-    const allowHidden = (includeCafeModules && isCafeKey) || (includeHotelModules && isHotelKey);
+    const isStudentKey = STUDENT_PERMISSION_KEYS.has(permissionKey) || STUDENT_PERMISSION_KEYS.has(rawKey);
+    const allowHidden = (includeCafeModules && isCafeKey)
+      || (includeHotelModules && isHotelKey)
+      || (includeStudentModules && isStudentKey);
     if (
       (STAFF_PERMISSION_UI_HIDDEN_KEYS.has(permissionKey) || STAFF_PERMISSION_UI_HIDDEN_KEYS.has(rawKey))
       && !allowHidden
@@ -259,6 +290,7 @@ export function getStaffPermissionUiFeatures(features = [], {
           : 'Reports')
         : pickString(feature.label, permissionKey),
       description: pickString(feature.description),
+      ownerOnly: feature.ownerOnly === true,
     });
   });
 
@@ -541,6 +573,54 @@ export function canViewFeature(accessControl, featureKey, fallbackRole = '') {
 export function canManageFeature(accessControl, featureKey, fallbackRole = '') {
   const level = getFeatureAccessLevel(accessControl, featureKey, fallbackRole);
   return level === null ? null : level === 'manage';
+}
+
+/** Drop the students add-on keys, so shops without it send the same payload as before. */
+export function omitStudentPermissions(permissions) {
+  const source = asObject(permissions);
+  if (!source) return permissions;
+  const next = { ...source };
+  STUDENT_PERMISSION_KEYS.forEach((key) => { delete next[key]; });
+  return next;
+}
+
+/**
+ * Permission keys only an owner may change. Uses `ownerOnly` from
+ * /api/staff/meta features; falls back to the known list when meta has none.
+ */
+export function getOwnerOnlyPermissionKeys(features) {
+  const list = Array.isArray(features) ? features : [];
+  const fromMeta = list
+    .filter((feature) => feature?.ownerOnly === true && feature?.key)
+    .map((feature) => getPermissionKeyForFeature(feature.key) || String(feature.key));
+  return [...new Set([...fromMeta, ...DEFAULT_OWNER_ONLY_PERMISSION_KEYS])];
+}
+
+/** Whether this role may change owner-only permissions (owner or platform admin). */
+export function canGrantOwnerOnlyPermissions(role = '') {
+  return isElevatedAccessRole(role);
+}
+
+/** Set owner-only permissions to none, e.g. in a staff category preset. */
+export function clearOwnerOnlyPermissions(permissions, ownerOnlyKeys = DEFAULT_OWNER_ONLY_PERMISSION_KEYS) {
+  const source = asObject(permissions);
+  if (!source) return permissions;
+  const next = { ...source };
+  ownerOnlyKeys.forEach((key) => { next[key] = 'none'; });
+  return next;
+}
+
+/** Drop owner-only permissions from a payload a non-owner sends; the server keeps the old value. */
+export function omitOwnerOnlyPermissions(permissions, ownerOnlyKeys = DEFAULT_OWNER_ONLY_PERMISSION_KEYS) {
+  const source = asObject(permissions);
+  if (!source) return permissions;
+  const next = { ...source };
+  ownerOnlyKeys.forEach((key) => { delete next[key]; });
+  return next;
+}
+
+export function isOwnerOnlyPermissionKey(key) {
+  return DEFAULT_OWNER_ONLY_PERMISSION_KEYS.includes(String(key || ''));
 }
 
 export function getManagedFeatureKeys() {

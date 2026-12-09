@@ -23,6 +23,15 @@ import QuickActionSuccessDialog from "../../components/orders/QuickActionSuccess
 import QuickPosCheckoutDialog from "../../components/sales/QuickPosCheckoutDialog.jsx";
 import { Dialog } from "../../components/ui/Dialog.tsx";
 import MobileFormStepper from "../../components/form/MobileFormStepper.jsx";
+import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
+import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
+import useRemoteScanner from "../../hooks/useRemoteScanner.js";
+import PhoneScannerButton from "../../components/sales/PhoneScannerButton.jsx";
+import {
+  barcodeUnitType,
+  buildBarcodeIndex,
+  findInBarcodeIndex,
+} from "../../lib/inventory/barcode.js";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useBusinessSettings } from "../../lib/business/businessSettings.jsx";
@@ -44,10 +53,13 @@ import {
 } from "../../lib/business/cafeOrders.js";
 import SaleInvoiceModal from "./SaleInvoiceModal.jsx";
 import {
+  findOverStockedLines,
+  getRemainingUnitQuantity,
   getSellableQuantity,
   getStockAvailabilityMessage,
   isAllStockExpired,
   toAvailableUnitQuantity,
+  toPrimaryQuantity,
 } from "../../lib/inventory/stockAvailability.js";
 
 function getProductCategoryName(product = {}) {
@@ -144,9 +156,25 @@ function deriveUnitPrice(product, unitType = "primary") {
   return Number(product.salePrice || product.sellingPrice || 0);
 }
 
+// Each cart line has its own key, so one product can sit in the cart once per
+// unit (for example 1 Box and 3 Pieces of the same item).
+let cartLineSeq = 0;
+function makeCartLineKey() {
+  cartLineSeq += 1;
+  return `line-${Date.now().toString(36)}-${cartLineSeq}`;
+}
+
+function isSameCartLine(item, productId, unitType = "primary") {
+  return (
+    String(item?.productId) === String(productId) &&
+    (item?.unitType || "primary") === (unitType || "primary")
+  );
+}
+
 function buildCartItem(product, unitType = "primary") {
   const unitPrice = deriveUnitPrice(product, unitType);
   return {
+    _key: makeCartLineKey(),
     productId: product.id,
     name: product.name,
     categoryName: product.categoryName,
@@ -162,6 +190,32 @@ function buildCartItem(product, unitType = "primary") {
     salePrice: Number(product.salePrice || product.sellingPrice || 0),
     stockOnHand: Number(product.stockOnHand || 0),
   };
+}
+
+// After an auto-save, give each cart line the id of its saved row. Lines are
+// matched on product and unit, and each saved row is used only once, so two
+// lines of the same product never end up sharing one id.
+function attachSavedItemIds(cart, savedItems = []) {
+  const used = new Set();
+  const claim = (match) => {
+    const dbItem = savedItems.find((db) => !used.has(db.id) && match(db));
+    if (dbItem) used.add(dbItem.id);
+    return dbItem;
+  };
+
+  // Lines that already have an id keep it.
+  cart.forEach((item) => {
+    if (item.id) used.add(item.id);
+  });
+
+  return cart.map((item) => {
+    if (item.id) return item;
+    const dbItem =
+      claim((db) => isSameCartLine(db, item.productId, item.unitType)) ||
+      // Older rows may come back without a unit; fall back to the product.
+      claim((db) => String(db.productId) === String(item.productId));
+    return dbItem ? { ...item, id: dbItem.id } : item;
+  });
 }
 
 const emptyCheckoutForm = {
@@ -209,6 +263,9 @@ export default function QuickPos() {
   const [status, setStatus] = useState({ type: "info", message: "" });
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
+  // "all": every product. "selected": only items already in the cart, which
+  // is where a barcode scan switches to. Typing in search still finds anything.
+  const [productView, setProductView] = useState("all");
   const [cart, setCart] = useState([]);
   const [deletedItemIds, setDeletedItemIds] = useState([]);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
@@ -460,6 +517,7 @@ export default function QuickPos() {
       const product = productsById[String(item.productId)];
       const uPrice = String(item.unitPrice || 0);
       return {
+        _key: makeCartLineKey(),
         id: item.id,
         productId: item.productId,
         name: product?.name || item.productName || "Unknown Product",
@@ -622,8 +680,24 @@ export default function QuickPos() {
     return Object.fromEntries(entries);
   }, [products]);
 
+  // Products in the cart, in the order they were first added.
+  const selectedProducts = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    cart.forEach((item) => {
+      const id = String(item.productId);
+      if (seen.has(id)) return;
+      seen.add(id);
+      const product = productsById[id];
+      if (product) list.push(product);
+    });
+    return list;
+  }, [cart, productsById]);
+
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
+
+    if (productView === "selected" && !query) return selectedProducts;
 
     return products.filter((product) => {
       const matchesCategory =
@@ -636,6 +710,7 @@ export default function QuickPos() {
         product.companyName,
         product.categoryName,
         product.primaryUnit,
+        product.sku,
       ]
         .filter(Boolean)
         .join(" ")
@@ -643,13 +718,14 @@ export default function QuickPos() {
 
       return searchText.includes(query);
     });
-  }, [products, search, selectedCategory]);
+  }, [products, productView, search, selectedCategory, selectedProducts]);
+  const showingSelectedOnly = productView === "selected" && !search.trim();
 
   useEffect(() => {
     setVisibleProductCount(
       isMobile ? MOBILE_PRODUCT_PAGE_SIZE : filteredProducts.length,
     );
-  }, [filteredProducts.length, isMobile, search, selectedCategory]);
+  }, [filteredProducts.length, isMobile, search, selectedCategory, productView]);
 
   const visibleProducts = useMemo(
     () =>
@@ -918,14 +994,7 @@ export default function QuickPos() {
           const res = await api.updateSale(currentEditingId, payload);
           useSaleStore.getState().invalidate();
           if (res?.SaleItems) {
-            setCart((prevCart) =>
-              prevCart.map((cartItem) => {
-                const dbItem = res.SaleItems.find(
-                  (db) => db.productId === cartItem.productId,
-                );
-                return dbItem ? { ...cartItem, id: dbItem.id } : cartItem;
-              }),
-            );
+            setCart((prevCart) => attachSavedItemIds(prevCart, res.SaleItems));
           }
           setDeletedItemIds([]);
         } else {
@@ -939,12 +1008,7 @@ export default function QuickPos() {
               .catch(() => null);
             if (created?.SaleItems) {
               setCart((prevCart) =>
-                prevCart.map((cartItem) => {
-                  const dbItem = created.SaleItems.find(
-                    (db) => db.productId === cartItem.productId,
-                  );
-                  return dbItem ? { ...cartItem, id: dbItem.id } : cartItem;
-                }),
+                attachSavedItemIds(prevCart, created.SaleItems),
               );
             }
             setDeletedItemIds([]);
@@ -968,38 +1032,40 @@ export default function QuickPos() {
     deletedItemIds,
   ]);
 
+  const showStockError = (product, remaining) => {
+    showError(
+      isAllStockExpired(product)
+        ? t("sales.allStockExpiredNamed", { name: product?.name })
+        : t("sales.insufficientStock") ||
+            `Insufficient stock for ${product?.name}. Available: ${remaining}`,
+    );
+  };
+
+  // Adds one of the product in the chosen unit. The same product in another
+  // unit gets its own line; stock is checked over all lines of that product.
   const addProductToCart = (product, unitType = "primary") => {
     if (!product?.id) return;
+    const lineUnit =
+      unitType === "secondary" && product.secondaryUnit ? "secondary" : "primary";
 
     setCart((previous) => {
-      const existingIndex = previous.findIndex(
-        (item) => item.productId === product.id,
+      const existing = previous.find((item) =>
+        isSameCartLine(item, product.id, lineUnit),
       );
+      const remaining = getRemainingUnitQuantity(product, previous, {
+        unitType: lineUnit,
+        skip: (item) => Boolean(existing) && item._key === existing._key,
+        fallback: existing || product,
+      });
 
-      if (existingIndex >= 0) {
-        const currentItem = previous[existingIndex];
-        const selectedUnitType = currentItem.unitType || unitType || "primary";
-        const availableStock = getAvailableStockQuantity(
-          product,
-          selectedUnitType,
-          currentItem,
-        );
-        const currentQty = Number(currentItem.quantity || 0);
-        const newQty = currentQty + 1;
-
-        // Check stock availability
-        if (newQty > availableStock) {
-          showError(
-            isAllStockExpired(product)
-              ? t("sales.allStockExpiredNamed", { name: product.name })
-              : t("sales.insufficientStock") ||
-                  `Insufficient stock for ${product.name}. Available: ${availableStock}`,
-          );
+      if (existing) {
+        const newQty = Number(existing.quantity || 0) + 1;
+        if (newQty > remaining + 1e-6) {
+          showStockError(product, remaining);
           return previous;
         }
-
-        return previous.map((item, index) => {
-          if (index !== existingIndex) return item;
+        return previous.map((item) => {
+          if (item._key !== existing._key) return item;
           return {
             ...item,
             quantity: newQty,
@@ -1008,44 +1074,159 @@ export default function QuickPos() {
         });
       }
 
-      // New items start at quantity 1. Stock is validated
-      // when the user enters an actual quantity via updateCartQuantity.
-      return [...previous, buildCartItem(product, unitType)];
+      // A new line starts at 1. It is only refused when the other lines of
+      // this product have already used up all of its stock.
+      const hasOtherLines = previous.some(
+        (item) => String(item.productId) === String(product.id),
+      );
+      if (hasOtherLines && remaining <= 0) {
+        showStockError(product, remaining);
+        return previous;
+      }
+
+      return [...previous, buildCartItem(product, lineUnit)];
     });
   };
 
-  const updateCartQuantity = (productId, nextQuantity) => {
-    if (!productId) return;
+  // ── Barcode scanning ──────────────────────────────────────────────
+  // A scan finds the product by its item code among the loaded products, or
+  // asks the server (shops with more products than we load), then adds one.
+  // `cartRef` (declared above) always holds the latest cart.
+  const barcodeIndex = useMemo(() => buildBarcodeIndex(products), [products]);
 
-    const product = getProductById(productId);
-    const currentItem = cart.find((item) => item.productId === productId);
-    const unitType = currentItem?.unitType || "primary";
-    const availableStock = getAvailableStockQuantity(
-      product,
-      unitType,
-      currentItem,
+  const findScannedProduct = async (code) => {
+    const local = findInBarcodeIndex(barcodeIndex, code);
+    if (local) return { product: local, unitType: barcodeUnitType(local, code) };
+    const result = await api.scanProduct(code);
+    if (!result?.product) return null;
+    const product = normalizePosProduct(result.product);
+    if (!product.id) return null;
+    setProducts((previous) =>
+      previous.some((entry) => String(entry.id) === String(product.id))
+        ? previous
+        : [...previous, product],
     );
+    return { product, unitType: result.unitType };
+  };
+
+  const addScannedCode = async (code) => {
+    const found = await findScannedProduct(code);
+    if (!found) {
+      return {
+        tone: "error",
+        title: t("barcode.notFound"),
+        detail: t("barcode.notFoundHint", { code }),
+      };
+    }
+
+    const { product } = found;
+    const lineUnit =
+      found.unitType === "secondary" && product.secondaryUnit
+        ? "secondary"
+        : "primary";
+    const current = cartRef.current;
+    const existing = current.find((item) =>
+      isSameCartLine(item, product.id, lineUnit),
+    );
+    const remaining = getRemainingUnitQuantity(product, current, {
+      unitType: lineUnit,
+      skip: (item) => Boolean(existing) && item._key === existing._key,
+      fallback: existing || product,
+    });
+    const nextQty = existing ? Number(existing.quantity || 0) + 1 : 1;
+    const hasOtherLines = current.some(
+      (item) => String(item.productId) === String(product.id),
+    );
+    const blocked = existing
+      ? nextQty > remaining + 1e-6
+      : hasOtherLines && remaining <= 0;
+
+    if (blocked) {
+      return {
+        tone: "warning",
+        title: t("barcode.notEnoughStock"),
+        detail: t("barcode.stockLeft", {
+          name: product.name,
+          available: Math.max(Number(remaining) || 0, 0),
+        }),
+      };
+    }
+
+    addProductToCart(product, lineUnit);
+    // After a scan, show only what is being sold.
+    setProductView("selected");
+    return {
+      tone: "success",
+      title: product.name,
+      detail: `${t("barcode.addedQty", { qty: nextQty })} · ${money(
+        lineUnit === "secondary"
+          ? product.secondarySalePrice || product.salePrice
+          : product.salePrice,
+      )}`,
+    };
+  };
+
+  // A hardware scanner scanning on this screen (or into the search box).
+  useBarcodeScanner(
+    async (code) => {
+      try {
+        const outcome = await addScannedCode(code);
+        setSearch("");
+        if (outcome.tone === "success") return;
+        showError(outcome.detail ? `${outcome.title} · ${outcome.detail}` : outcome.title);
+      } catch (error) {
+        showError(error?.message || t("barcode.lookupFailed"));
+      }
+    },
+    { enabled: !checkoutOpen },
+  );
+
+  // A phone paired to this PC scans straight into the cart.
+  const remoteScanner = useRemoteScanner({
+    screen: "pos",
+    canAccept: !checkoutOpen,
+    blocked: {
+      tone: "warning",
+      title: t("remoteScan.checkoutOpen"),
+      detail: t("remoteScan.checkoutOpenHint"),
+    },
+    onScan: async (code) => {
+      const outcome = await addScannedCode(code);
+      if (outcome.tone !== "success") {
+        showError(outcome.detail ? `${outcome.title} · ${outcome.detail}` : outcome.title);
+      }
+      return outcome;
+    },
+  });
+
+  const updateCartQuantity = (lineKey, nextQuantity) => {
+    if (!lineKey) return;
+
+    const currentItem = cart.find((item) => item._key === lineKey);
+    if (!currentItem) return;
+    const product = getProductById(currentItem.productId);
+    const unitType = currentItem.unitType || "primary";
+    const availableStock = getRemainingUnitQuantity(product, cart, {
+      unitType,
+      skip: (item) => item._key === lineKey,
+      fallback: currentItem,
+    });
     const requestedQty = Math.max(Number(nextQuantity || 0), 0);
 
     // Validate stock availability
-    if (requestedQty > 0 && requestedQty > availableStock) {
-      showError(
-        isAllStockExpired(product)
-          ? t("sales.allStockExpiredNamed", { name: product?.name })
-          : t("sales.insufficientStock") ||
-              `Insufficient stock for ${product?.name}. Available: ${availableStock}`,
-      );
+    if (requestedQty > 0 && requestedQty > availableStock + 1e-6) {
+      showStockError(product || currentItem, availableStock);
       return;
     }
 
     setCart((previous) => {
-      const targetItem = previous.find((item) => item.productId === productId);
+      const targetItem = previous.find((item) => item._key === lineKey);
       if (targetItem && requestedQty <= 0 && targetItem.id) {
         setDeletedItemIds((current) => [...current, targetItem.id]);
       }
       return previous
         .map((item) => {
-          if (item.productId !== productId) return item;
+          if (item._key !== lineKey) return item;
           const quantity = requestedQty;
           return {
             ...item,
@@ -1057,12 +1238,12 @@ export default function QuickPos() {
     });
   };
 
-  const updateCartPrice = (productId, nextPrice) => {
-    if (!productId) return;
+  const updateCartPrice = (lineKey, nextPrice) => {
+    if (!lineKey) return;
 
     setCart((previous) =>
       previous.map((item) => {
-        if (item.productId !== productId) return item;
+        if (item._key !== lineKey) return item;
         const unitPrice = Math.max(Number(nextPrice || 0), 0);
         return {
           ...item,
@@ -1073,13 +1254,42 @@ export default function QuickPos() {
     );
   };
 
-  const updateCartUnitType = (productId, unitType) => {
-    if (!productId) return;
+  // Switches a cart line to the other unit. If the product is already in the
+  // cart in that unit, the two lines are joined into one.
+  const updateCartUnitType = (lineKey, unitType) => {
+    if (!lineKey) return;
 
-    setCart((previous) =>
-      previous.map((item) => {
-        if (item.productId !== productId) return item;
-        const product = getProductById(productId) || item;
+    setCart((previous) => {
+      const line = previous.find((item) => item._key === lineKey);
+      if (!line || (line.unitType || "primary") === unitType) return previous;
+
+      const twin = previous.find(
+        (item) =>
+          item._key !== lineKey &&
+          isSameCartLine(item, line.productId, unitType),
+      );
+
+      if (twin) {
+        if (line.id) {
+          setDeletedItemIds((current) => [...current, line.id]);
+        }
+        return previous
+          .filter((item) => item._key !== lineKey)
+          .map((item) => {
+            if (item._key !== twin._key) return item;
+            const quantity =
+              Number(item.quantity || 0) + Number(line.quantity || 0);
+            return {
+              ...item,
+              quantity,
+              lineTotal: (quantity * Number(item.unitPrice || 0)).toFixed(2),
+            };
+          });
+      }
+
+      return previous.map((item) => {
+        if (item._key !== lineKey) return item;
+        const product = getProductById(item.productId) || item;
         const unitPrice = deriveUnitPrice(product, unitType);
         return {
           ...item,
@@ -1098,8 +1308,8 @@ export default function QuickPos() {
           secondaryUnit: product.secondaryUnit || item.secondaryUnit || "",
           lineTotal: (Number(item.quantity || 0) * unitPrice).toFixed(2),
         };
-      }),
-    );
+      });
+    });
   };
 
   const resetSaleFlow = () => {
@@ -1160,15 +1370,9 @@ export default function QuickPos() {
     }
 
     // Validate stock availability before submission
-    const insufficientStockItems = cart.filter((item) => {
-      const product = getProductById(item.productId);
-      const stock = getAvailableStockQuantity(
-        product,
-        item.unitType || "primary",
-        item,
-      );
-      return Number(item.quantity || 0) > stock;
-    });
+    // One product may be on several lines (one per unit); all of them count
+    // against the same stock.
+    const insufficientStockItems = findOverStockedLines(cart, getProductById);
 
     if (insufficientStockItems.length > 0) {
       const expiredItems = insufficientStockItems.filter((item) =>
@@ -1334,17 +1538,22 @@ export default function QuickPos() {
       // the correct inventory without requiring a page refresh.
       setProducts((prevProducts) =>
         prevProducts.map((product) => {
-          const cartItem = cart.find((item) => item.productId === product.id);
-          if (!cartItem) return product;
+          const productLines = cart.filter(
+            (item) => String(item.productId) === String(product.id),
+          );
+          if (!productLines.length) return product;
 
-          const quantitySold = Number(cartItem.quantity || 0);
-          const conversionRate = Number(cartItem.conversionRate || 0);
-          const unitType = cartItem.unitType || "primary";
-
-          let stockReduction = quantitySold;
-          if (unitType === "secondary" && conversionRate > 0) {
-            stockReduction = quantitySold / conversionRate;
-          }
+          // Every line of the product, turned into primary units.
+          const stockReduction = productLines.reduce(
+            (sum, line) =>
+              sum +
+              toPrimaryQuantity(
+                line.quantity,
+                line.unitType || "primary",
+                line.conversionRate || product.conversionRate,
+              ),
+            0,
+          );
 
           return {
             ...product,
@@ -1449,15 +1658,26 @@ export default function QuickPos() {
       selectedUnitType,
       options,
       onChange: (nextUnitType) =>
-        updateCartUnitType(item.productId, nextUnitType),
+        updateCartUnitType(item._key, nextUnitType),
     });
   };
 
-  const renderProductUnitSelect = (product, inCart) => {
+  // Which unit a product tile is showing. Picking a unit on the tile never
+  // changes what is already in the cart; it picks which line the tile adds
+  // to, so the same product can be added once per unit.
+  const getTileUnitType = (product) => {
+    const picked = productUnitTypes[product.id];
+    if (picked) return picked;
+    const firstLine = cart.find(
+      (item) => String(item.productId) === String(product.id),
+    );
+    return firstLine?.unitType || "primary";
+  };
+
+  const renderProductUnitSelect = (product) => {
     if (!product.secondaryUnit) return null;
 
-    const selectedUnitType =
-      inCart?.unitType || productUnitTypes[product.id] || "primary";
+    const selectedUnitType = getTileUnitType(product);
     const options = [
       {
         value: "primary",
@@ -1476,10 +1696,6 @@ export default function QuickPos() {
       options,
       stopPropagation: true,
       onChange: (nextUnitType) => {
-        if (inCart) {
-          updateCartUnitType(product.id, nextUnitType);
-          return;
-        }
         setProductUnitTypes((previous) => ({
           ...previous,
           [product.id]: nextUnitType,
@@ -1630,7 +1846,7 @@ export default function QuickPos() {
               )}
               {canViewSales ? (
                 <Link
-                  className="btn-ghost h-11 justify-center rounded-[18px]"
+                  className="btn-primary h-11 justify-center rounded-[18px]"
                   to="/app/sales"
                 >
                   {t("quickPos.detailedSales")}
@@ -1900,7 +2116,7 @@ export default function QuickPos() {
 
             {canViewSales ? (
               <Link
-                className="btn-ghost h-11 justify-center rounded-[18px]"
+                className="btn-primary h-11 justify-center rounded-[18px]"
                 to="/app/sales"
               >
                 {t("quickPos.detailedSales")}
@@ -1978,6 +2194,7 @@ export default function QuickPos() {
                     />
                   )}
                   <input
+                    data-barcode-input
                     className={`h-12 w-full rounded-2xl border border-secondary-200 bg-mist text-base font-medium text-ink focus:bg-white focus:border-primary focus:ring-2 focus:ring-primary/10 transition shadow-2xs ${
                       search ? "px-4 pr-10" : "pl-11 pr-4"
                     }`}
@@ -2000,14 +2217,27 @@ export default function QuickPos() {
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <BarcodeScanButton
+                    variant="button"
+                    continuous
+                    className="h-12 rounded-2xl px-4 text-xs font-bold"
+                    title={t("barcode.scanItemsTitle")}
+                    hint={t("barcode.scanItemsHint")}
+                    onDetected={addScannedCode}
+                  />
+                  <PhoneScannerButton
+                    remote={remoteScanner}
+                    className="hidden h-12 rounded-2xl px-4 text-xs font-bold md:inline-flex"
+                  />
                   {categoryOptions.length > 7 && (
                     <select
                       id="quick-pos-category"
                       className="input h-12 rounded-2xl bg-mist px-3 text-xs font-bold text-ink-light focus:bg-white border-secondary-200 max-w-[150px] truncate"
                       value={selectedCategory}
-                      onChange={(event) =>
-                        setSelectedCategory(event.target.value)
-                      }
+                      onChange={(event) => {
+                        setSelectedCategory(event.target.value);
+                        setProductView("all");
+                      }}
                     >
                       {categoryOptions.map((category) => (
                         <option key={category} value={category}>
@@ -2030,8 +2260,40 @@ export default function QuickPos() {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <div
+                  role="group"
+                  aria-label={t("quickPos.productViewLabel")}
+                  className="mr-1 inline-flex overflow-hidden rounded-xl border border-secondary-200 bg-white"
+                >
+                  {[
+                    { key: "all", label: t("quickPos.showAllProducts") },
+                    {
+                      key: "selected",
+                      label: `${t("quickPos.showSelectedProducts")} (${selectedProducts.length})`,
+                    },
+                  ].map((option) => {
+                    const active = productView === option.key;
+                    return (
+                      <button
+                        key={option.key}
+                        id={`quick-pos-view-${option.key}`}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setProductView(option.key)}
+                        className={`px-3 py-1.5 text-xs font-bold transition whitespace-nowrap ${
+                          active
+                            ? "bg-primary/10 text-primary"
+                            : "text-secondary-700 hover:bg-mist"
+                        }`}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 {quickCategoryOptions.map((category) => {
-                  const isActive = category === selectedCategory;
+                  const isActive =
+                    !showingSelectedOnly && category === selectedCategory;
                   const label =
                     category === "all" ? t("quickPos.allCategories") : category;
 
@@ -2039,7 +2301,10 @@ export default function QuickPos() {
                     <button
                       key={category}
                       type="button"
-                      onClick={() => setSelectedCategory(category)}
+                      onClick={() => {
+                        setSelectedCategory(category);
+                        setProductView("all");
+                      }}
                       className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
                         isActive
                           ? "bg-primary text-white shadow-sm"
@@ -2062,26 +2327,43 @@ export default function QuickPos() {
             <div className="rounded-[32px] border border-dashed border-secondary-200 bg-white/70 px-5 py-12 text-center">
               <Package2 className="mx-auto text-secondary-300" size={34} />
               <p className="mt-4 text-lg font-semibold text-ink-light">
-                {t("quickPos.noProducts")}
+                {showingSelectedOnly
+                  ? t("quickPos.noSelectedProducts")
+                  : t("quickPos.noProducts")}
               </p>
               <p className="mt-2 text-sm text-secondary-500">
-                {t("quickPos.noProductsHint")}
+                {showingSelectedOnly
+                  ? t("quickPos.noSelectedProductsHint")
+                  : t("quickPos.noProductsHint")}
               </p>
+              {showingSelectedOnly ? (
+                <button
+                  type="button"
+                  className="btn-secondary mt-4 h-10 rounded-2xl px-4 text-xs font-bold"
+                  onClick={() => setProductView("all")}
+                >
+                  {t("quickPos.showAllProducts")}
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="pb-2">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-3 2xl:grid-cols-4">
                 {visibleProducts.map((product) => {
-                  const inCart = cart.find(
-                    (item) => item.productId === product.id,
+                  // The tile controls the cart line for the unit it shows.
+                  const selectedUnitType = getTileUnitType(product);
+                  const productLines = cart.filter(
+                    (item) => String(item.productId) === String(product.id),
+                  );
+                  const inCart = productLines.find((item) =>
+                    isSameCartLine(item, product.id, selectedUnitType),
+                  );
+                  const otherUnitLines = productLines.filter(
+                    (item) => item !== inCart,
                   );
                   const inCartQty = inCart
                     ? Number(inCart.quantity).toFixed(0)
                     : "0";
-                  const selectedUnitType =
-                    inCart?.unitType ||
-                    productUnitTypes[product.id] ||
-                    "primary";
                   const selectedUnitPrice = deriveUnitPrice(
                     product,
                     selectedUnitType,
@@ -2095,7 +2377,7 @@ export default function QuickPos() {
                       className={`flex flex-col overflow-hidden rounded-[20px] border bg-white shadow-sm transition-all hover:shadow-md ${
                         isOutOfStock
                           ? "opacity-75 bg-red-50 border-red-200"
-                          : inCart
+                          : productLines.length
                             ? "border-primary ring-1 ring-primary-500 shadow-sm"
                             : "border-secondary-100 hover:border-secondary-300"
                       }`}
@@ -2130,8 +2412,26 @@ export default function QuickPos() {
                         </div>
 
                         {product.secondaryUnit && (
-                          <div className="mt-2.5">
-                            {renderProductUnitSelect(product, inCart)}
+                          <div className="mt-2.5 flex items-center gap-1.5">
+                            {otherUnitLines.length ? (
+                              <span
+                                className="truncate rounded-full bg-primary-50 px-2 py-0.5 text-[10px] font-semibold text-primary-700"
+                                title={t("quickPos.alsoInBill")}
+                              >
+                                {otherUnitLines
+                                  .map(
+                                    (line) =>
+                                      `+${Number(line.quantity || 0)} ${getUnitShortcut(
+                                        getProductUnitLabel(
+                                          line,
+                                          line.unitType || "primary",
+                                        ),
+                                      )}`,
+                                  )
+                                  .join(" ")}
+                              </span>
+                            ) : null}
+                            {renderProductUnitSelect(product)}
                           </div>
                         )}
 
@@ -2170,7 +2470,7 @@ export default function QuickPos() {
                                   className="rounded-full bg-white p-1 text-primary shadow-sm"
                                   onClick={() =>
                                     updateCartQuantity(
-                                      product.id,
+                                      inCart._key,
                                       Number(inCartQty) - 1,
                                     )
                                   }
@@ -2185,7 +2485,7 @@ export default function QuickPos() {
                                     value={inCartQty}
                                     onChange={(e) =>
                                       updateCartQuantity(
-                                        product.id,
+                                        inCart._key,
                                         e.target.value,
                                       )
                                     }
@@ -2196,7 +2496,7 @@ export default function QuickPos() {
                                   className="rounded-full bg-primary p-1 text-white shadow-sm"
                                   onClick={() =>
                                     updateCartQuantity(
-                                      product.id,
+                                      inCart._key,
                                       Number(inCartQty) + 1,
                                     )
                                   }
@@ -2350,7 +2650,7 @@ export default function QuickPos() {
               ) : (
                 cart.map((item) => (
                   <div
-                    key={item.productId}
+                    key={item._key}
                     className="rounded-[24px] border border-secondary-200 bg-mist px-4 py-3"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2368,7 +2668,7 @@ export default function QuickPos() {
                             className="w-20 border-0 bg-transparent p-0 text-xs font-medium text-secondary-700 focus:outline-none focus:ring-0"
                             value={item.unitPrice}
                             onChange={(e) =>
-                              updateCartPrice(item.productId, e.target.value)
+                              updateCartPrice(item._key, e.target.value)
                             }
                           />
                           {renderUnitSwitcher(item)}
@@ -2385,7 +2685,7 @@ export default function QuickPos() {
                           className="rounded-full bg-secondary-100 p-2 text-secondary-700"
                           onClick={() =>
                             updateCartQuantity(
-                              item.productId,
+                              item._key,
                               Number(item.quantity) - 1,
                             )
                           }
@@ -2401,7 +2701,7 @@ export default function QuickPos() {
                             value={item.quantity || ""}
                             placeholder="0"
                             onChange={(e) =>
-                              updateCartQuantity(item.productId, e.target.value)
+                              updateCartQuantity(item._key, e.target.value)
                             }
                           />
                           <span className="text-xs text-secondary-500">
@@ -2415,7 +2715,7 @@ export default function QuickPos() {
                           className="rounded-full bg-primary p-2 text-white"
                           onClick={() =>
                             updateCartQuantity(
-                              item.productId,
+                              item._key,
                               Number(item.quantity) + 1,
                             )
                           }
@@ -2426,7 +2726,7 @@ export default function QuickPos() {
                       <button
                         type="button"
                         className="rounded-full border border-rose-100 bg-white p-2 text-rose-500 transition hover:bg-rose-50 hover:text-rose-600"
-                        onClick={() => updateCartQuantity(item.productId, 0)}
+                        onClick={() => updateCartQuantity(item._key, 0)}
                         aria-label={t("common.delete")}
                         title={t("common.delete")}
                       >

@@ -38,6 +38,9 @@ import ConfirmDialog from "../../components/ui/ConfirmDialog.jsx";
 import ActionMenu from "../../components/ui/ActionMenu.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 import AsyncSearchableSelect from "../../components/form/AsyncSearchableSelect.jsx";
+import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
+import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
+import { barcodeUnitType, findProductByBarcode } from "../../lib/inventory/barcode.js";
 import { formatMaybeDate, todayISODate } from "../../lib/dates/datetime";
 import { usePurchaseStore } from "../../stores/purchases";
 import { useProductStore } from "../../stores/products";
@@ -342,6 +345,11 @@ const [mobileStep, setMobileStep] = useState("details");
     [header.amountReceived, isPaid, totals.grandTotal],
   );
   const dueAmount = Math.max(totals.grandTotal - paidAmount, 0);
+  const isOverpaid =
+    !isPaid && Number(header.amountReceived || 0) > totals.grandTotal + 0.009;
+  const overpayMessage = t("purchases.payExceedsBill", {
+    total: totals.grandTotal.toFixed(2),
+  });
 
   const purchaseSteps = useMemo(
     () => [
@@ -599,6 +607,131 @@ const [mobileStep, setMobileStep] = useState("details");
     setItemStatus({ type: "info", message: "" });
     closeItemDialog();
   };
+
+  // ── Barcode scanning ──────────────────────────────────────────────
+  // Outside the item dialog a scan adds one of the item at its purchase
+  // price; inside it, a scan picks the item for the line being edited.
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const findScannedProduct = async (code) => {
+    const cached = findProductByBarcode(Object.values(productDirectory), code);
+    if (cached) return { product: cached, unitType: barcodeUnitType(cached, code) };
+    const result = await api.scanProduct(code);
+    if (!result?.product) return null;
+    const product = {
+      ...normalizeLookupProduct(result.product),
+      taxRate: Number(result.product.taxRate ?? 0),
+    };
+    if (!product.id) return null;
+    cacheProducts([product]);
+    return { product, unitType: result.unitType };
+  };
+
+  const scannedPurchasePrice = (product, unitType) => {
+    if (unitType === "secondary") {
+      const explicit = Number(product.secondarySalePrice || 0);
+      if (explicit > 0) return String(explicit);
+      const rate = Number(product.conversionRate || 0);
+      const primary = Number(product.purchasePrice || 0);
+      return rate > 0 && primary > 0 ? String((primary / rate).toFixed(4)) : "0";
+    }
+    return String(Number(product.purchasePrice || 0));
+  };
+
+  const scanNotFound = (code) => ({
+    tone: "error",
+    title: t("barcode.notFound"),
+    detail: t("barcode.notFoundHint", { code }),
+  });
+
+  const addScannedCode = async (code) => {
+    const found = await findScannedProduct(code);
+    if (!found) return scanNotFound(code);
+    const { product } = found;
+    const unitType =
+      found.unitType === "secondary" &&
+      product.secondaryUnit &&
+      Number(product.conversionRate || 0) > 0
+        ? "secondary"
+        : "primary";
+    const unitPrice = scannedPurchasePrice(product, unitType);
+    const current = itemsRef.current;
+    // Only plain lines are topped up; a line with its own batch or expiry
+    // keeps its quantity so stock lands in the right batch.
+    const sameLineIndex = current.findIndex(
+      (item) =>
+        item.itemType === "part" &&
+        String(item.productId) === String(product.id) &&
+        (item.unitType || "primary") === unitType &&
+        Number(item.unitPrice || 0) === Number(unitPrice) &&
+        !item.batchNumber &&
+        !item.expiryDate,
+    );
+    const nextQty =
+      sameLineIndex >= 0 ? Number(current[sameLineIndex].quantity || 0) + 1 : 1;
+
+    if (sameLineIndex >= 0) {
+      setItems((p) =>
+        p.map((item, i) =>
+          i === sameLineIndex
+            ? {
+                ...item,
+                quantity: String(nextQty),
+                lineTotal: (nextQty * Number(item.unitPrice || 0)).toFixed(2),
+              }
+            : item,
+        ),
+      );
+    } else {
+      setItems((p) => [
+        ...p,
+        {
+          ...emptyPurchaseItem,
+          productId: product.id,
+          unitType,
+          unitPrice,
+          taxRate: String(product.taxRate || 0),
+          lineTotal: Number(unitPrice).toFixed(2),
+        },
+      ]);
+    }
+    setStatus({ type: "info", message: "" });
+    return {
+      tone: "success",
+      title: product.name,
+      detail: `${t("barcode.addedQty", { qty: nextQty })} · ${money(unitPrice)}`,
+    };
+  };
+
+  const selectScannedCode = async (code) => {
+    const found = await findScannedProduct(code);
+    if (!found) return scanNotFound(code);
+    handleDraftProductSelection(toProductLookupOption(found.product));
+    return {
+      tone: "success",
+      title: found.product.name,
+      detail: t("barcode.itemSelected"),
+    };
+  };
+
+  useBarcodeScanner(
+    async (code) => {
+      const dialogOpen = showItemDialog;
+      const report = dialogOpen ? setItemStatus : setStatus;
+      try {
+        const outcome = dialogOpen
+          ? await selectScannedCode(code)
+          : await addScannedCode(code);
+        if (outcome.tone !== "success") {
+          report({ type: "error", message: `${outcome.title} · ${outcome.detail}` });
+        }
+      } catch (error) {
+        report({ type: "error", message: error?.message || t("barcode.lookupFailed") });
+      }
+    },
+    { enabled: isOpen },
+  );
 
   const removeItem = (idx) =>
     setItems((p) => {
@@ -867,6 +1000,10 @@ const [mobileStep, setMobileStep] = useState("details");
       )
     ) {
       setStatus({ type: "error", message: t("errors.conversionRequired") });
+      return;
+    }
+    if (isOverpaid) {
+      setStatus({ type: "error", message: overpayMessage });
       return;
     }
     if (requiresBankSelection(header, paidAmount)) {
@@ -1553,16 +1690,28 @@ setInvoiceOrder(purchase);
                   <span className="text-sm font-semibold text-secondary-500">
                     {items.length} {t("purchases.items")}
                   </span>
-                  <button
-                    className="btn-ghost w-full sm:w-auto"
-                    type="button"
-                    onClick={openItemDialogForCreate}
-                  >
-                    <Plus size={15} className="mr-1.5 inline" />
-                    {isExpense
-                      ? t("purchases.addExpenseLine")
-                      : t("common.addItem")}
-                  </button>
+                  <div className="flex gap-2">
+                    {!isExpense ? (
+                      <BarcodeScanButton
+                        variant="button"
+                        continuous
+                        className="flex-1 sm:flex-none"
+                        title={t("barcode.scanItemsTitle")}
+                        hint={t("barcode.scanItemsHint")}
+                        onDetected={addScannedCode}
+                      />
+                    ) : null}
+                    <button
+                      className="btn-ghost flex-1 sm:w-auto sm:flex-none"
+                      type="button"
+                      onClick={openItemDialogForCreate}
+                    >
+                      <Plus size={15} className="mr-1.5 inline" />
+                      {isExpense
+                        ? t("purchases.addExpenseLine")
+                        : t("common.addItem")}
+                    </button>
+                  </div>
                 </div>
               }
               className="rounded-[28px] border-secondary-200/80 bg-white/95 shadow-sm shadow-slate-200/20 dark:border-slate-800/70 dark:bg-slate-950/40"
@@ -1680,16 +1829,29 @@ setInvoiceOrder(purchase);
                   <p className="text-sm text-secondary-500">
                     {t("purchases.addFirstItem")}
                   </p>
-                  <button
-                    type="button"
-                    className="btn-primary mt-4 w-full sm:w-auto"
-                    onClick={openItemDialogForCreate}
-                  >
-                    <Plus size={15} className="mr-1.5 inline" />
-                    {isExpense
-                      ? t("purchases.addExpenseLine")
-                      : t("common.addItem")}
-                  </button>
+                  <div className="mt-4 flex flex-col justify-center gap-2 sm:flex-row">
+                    <button
+                      type="button"
+                      className="btn-primary w-full sm:w-auto"
+                      onClick={openItemDialogForCreate}
+                    >
+                      <Plus size={15} className="mr-1.5 inline" />
+                      {isExpense
+                        ? t("purchases.addExpenseLine")
+                        : t("common.addItem")}
+                    </button>
+                    {!isExpense ? (
+                      <BarcodeScanButton
+                        variant="button"
+                        continuous
+                        className="w-full sm:w-auto"
+                        label={t("barcode.scanItemsTitle")}
+                        title={t("barcode.scanItemsTitle")}
+                        hint={t("barcode.scanItemsHint")}
+                        onDetected={addScannedCode}
+                      />
+                    ) : null}
+                  </div>
                 </div>
               )}
             </FormSectionCard>
@@ -1779,8 +1941,9 @@ setInvoiceOrder(purchase);
                   {(!isExpense || itemDraft.itemType === "part") && (
                     <div className="sm:col-span-2">
                       <label className="label">{t("purchases.product")}</label>
+                      <div className="mt-1 flex items-start gap-2">
                       <AsyncSearchableSelect
-                        className="mt-1"
+                        className="min-w-0 flex-1"
                         value={itemDraft.productId}
                         selectedOption={
                           itemDraftProduct
@@ -1806,6 +1969,12 @@ setInvoiceOrder(purchase);
                           </div>
                         )}
                       />
+                      <BarcodeScanButton
+                        title={t("barcode.findItemTitle")}
+                        hint={t("barcode.scanCodeHint")}
+                        onDetected={selectScannedCode}
+                      />
+                      </div>
                     </div>
                   )}
                   {itemDraft.itemType === "part" && (
@@ -2081,6 +2250,11 @@ setInvoiceOrder(purchase);
                         {t("services.fullyPaid")}
                       </label>
                     </div>
+                    {isOverpaid && (
+                      <p className="mt-1.5 text-xs font-medium text-rose-600 dark:text-rose-400">
+                        {overpayMessage}
+                      </p>
+                    )}
                     <QuickPaymentButtons
                       disabled={totals.grandTotal <= 0}
                       onNoPayment={() => applyQuickPaidAmount(0)}

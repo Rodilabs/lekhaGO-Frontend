@@ -23,11 +23,14 @@ import { api, clearApiCache } from './api';
 import {
   getFeatureAccessLevel as getFeatureAccessLevelFromAccessControl,
   getSubscriptionFeatureKey,
+  getPermissionKeyForFeature,
+  isOwnerOnlyPermissionKey,
   normalizeAccessControl,
 } from './accessControl';
 import { normalizeSessionPayload } from './session';
-import { canAccessFeature, normalizeSubscriptionPayload } from './subscription';
-import { pickWorkspaceFields } from './business/workspaces';
+import { canAccessFeature, normalizeSubscriptionPayload, toPersonalFreeSubscription } from './subscription';
+import { findWorkspace, isPersonalWorkspaceType, pickWorkspaceFields } from './business/workspaces';
+import { consumeBridgeSession, isAppHost } from './sessionBridge';
 
 const AuthContext = createContext(null);
 const SHOULD_BOOTSTRAP_AUTH = import.meta.env.MODE !== 'test';
@@ -40,7 +43,7 @@ export function AuthProvider({ children }) {
   const [businessProfile, setBusinessProfileState] = useState(() => getBusinessProfile());
   const [role, setRoleState] = useState(() => getRole());
   const [accessControl, setAccessControlState] = useState(() => normalizeAccessControl(getAccessControl()));
-  const [subscription, setSubscriptionState] = useState(() => normalizeSubscriptionPayload(getSubscription()));
+  const [rawSubscription, setSubscriptionState] = useState(() => normalizeSubscriptionPayload(getSubscription()));
   const [workspaces, setWorkspacesState] = useState([]);
   const [canCreateWorkspace, setCanCreateWorkspaceState] = useState(false);
   const [canCreateBusiness, setCanCreateBusinessState] = useState(false);
@@ -49,6 +52,11 @@ export function AuthProvider({ children }) {
   const [extraBusinessTypes, setExtraBusinessTypesState] = useState(['retail', 'cafe', 'hotel']);
   const [workspaceBusy, setWorkspaceBusy] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(() => {
+    // A session handed over from the marketing host via the cross-subdomain
+    // cookie counts as an already-restored session — skip the extra /me call.
+    if (consumeBridgeSession()) {
+      return false;
+    }
     const storedToken = getToken();
     const storedSubscription = normalizeSubscriptionPayload(getSubscription());
 
@@ -120,6 +128,15 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
+  useEffect(() => {
+    // Adopt a session bridged over from the marketing host (only meaningful
+    // on app.pasalmanager.com; the cookie is host-agnostic so we gate here).
+    if (!isAppHost()) return;
+    const bridged = consumeBridgeSession();
+    if (!bridged) return;
+    applySessionSnapshot(bridged);
+  }, [applySessionSnapshot]);
+
   const syncSession = useCallback((payload, overrides = {}) => {
     const snapshot = normalizeSessionPayload(payload, {
       token: overrides.token ?? token,
@@ -129,7 +146,7 @@ export function AuthProvider({ children }) {
       business: overrides.business ?? business,
       businessProfile: overrides.businessProfile ?? businessProfile,
       accessControl: overrides.accessControl ?? accessControl,
-      subscription: overrides.subscription ?? subscription,
+      subscription: overrides.subscription ?? rawSubscription,
     });
 
     if ((overrides.businessId ?? businessId) !== snapshot.businessId) {
@@ -141,7 +158,7 @@ export function AuthProvider({ children }) {
       ...pickWorkspaceFields(payload),
       token: overrides.token ?? token,
     });
-  }, [accessControl, applySessionSnapshot, token, user, role, businessId, business, businessProfile, subscription]);
+  }, [accessControl, applySessionSnapshot, token, user, role, businessId, business, businessProfile, rawSubscription]);
 
   const setSession = useCallback((nextToken, nextUser, nextBusinessId, nextRole, nextSubscription = null, nextBusiness = null, nextBusinessProfile = null, nextAccessControl = null, workspaceSource = null) => {
     clearApiCache();
@@ -303,6 +320,19 @@ export function AuthProvider({ children }) {
     setSubscription(normalized);
   }, [businessId, business]);
 
+  // Personal workspaces are always free. The workspace list knows the type of
+  // the selected workspace right away, so this flips the moment the user
+  // switches, before the profile of the new workspace has loaded.
+  const activeWorkspace = findWorkspace(workspaces, businessId);
+  const isPersonalWorkspace = activeWorkspace
+    ? activeWorkspace.isPersonal
+    : isPersonalWorkspaceType(businessProfile?.type) || isPersonalWorkspaceType(business?.type);
+
+  const subscription = useMemo(
+    () => (isPersonalWorkspace ? toPersonalFreeSubscription(rawSubscription) : rawSubscription),
+    [isPersonalWorkspace, rawSubscription]
+  );
+
   const shouldBypassBusinessMissingGuard = role === 'owner' && subscription?.access?.guard === 'business_missing';
 
   const hasSubscriptionFeatureAccess = useCallback(
@@ -324,6 +354,12 @@ export function AuthProvider({ children }) {
     // Staff management must stay hidden for staff users unless the backend
     // explicitly grants access through accessControl.permissions.staff.
     if (featureKey === 'staff' && role === 'staff') {
+      return 'none';
+    }
+
+    // Owner-only permissions (barcode generator) are off for staff unless an
+    // owner turned them on, which always comes through accessControl.
+    if (role === 'staff' && isOwnerOnlyPermissionKey(getPermissionKeyForFeature(featureKey) || featureKey)) {
       return 'none';
     }
 
@@ -406,6 +442,7 @@ export function AuthProvider({ children }) {
       accessControl,
       subscription,
       subscriptionAccess,
+      isPersonalWorkspace,
       workspaces,
       canCreateWorkspace,
       canCreateBusiness,
@@ -442,6 +479,7 @@ export function AuthProvider({ children }) {
       accessControl,
       subscription,
       subscriptionAccess,
+      isPersonalWorkspace,
       workspaces,
       canCreateWorkspace,
       canCreateBusiness,

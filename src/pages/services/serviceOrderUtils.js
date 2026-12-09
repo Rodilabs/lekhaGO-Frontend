@@ -77,6 +77,33 @@ export function toFiniteNumber(value, fallback = 0) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+export function makeLineKey() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+// Line total before VAT: quantity × price minus the line's own discount.
+export function computeLineTotal(item) {
+  const gross =
+    toFiniteNumber(item?.quantity, 0) * toFiniteNumber(item?.unitPrice, 0);
+  const discount = Math.min(
+    Math.max(toFiniteNumber(item?.discount, 0), 0),
+    Math.max(gross, 0),
+  );
+  return Math.max(gross - discount, 0);
+}
+
+// Saved orders may not carry a `discount` field; recover it from the gap
+// between quantity × price and the stored line total.
+export function getLineDiscount(item) {
+  const explicit = toFiniteNumber(item?.discount, NaN);
+  if (Number.isFinite(explicit)) return Math.max(explicit, 0);
+  const gross =
+    toFiniteNumber(item?.quantity, 0) * toFiniteNumber(item?.unitPrice, 0);
+  const lineTotal = toFiniteNumber(item?.lineTotal, gross);
+  const gap = gross - lineTotal;
+  return gap > 0.005 ? Number(gap.toFixed(2)) : 0;
+}
+
 export function normalizeServiceItem(item) {
   const quantity = toFiniteNumber(item?.quantity, 0);
   const unitPrice = toFiniteNumber(item?.unitPrice, 0);
@@ -230,4 +257,58 @@ export function isPlaceholderItem(item) {
     Number(item.lineTotal || 0) === 0 &&
     Number(item.quantity || 1) === 1
   );
+}
+
+/** True when a bill line has no usable price or quantity and must not be saved. */
+export function hasZeroAmount(item) {
+  return !(toFiniteNumber(item?.unitPrice, 0) > 0) || !(toFiniteNumber(item?.quantity, 0) > 0);
+}
+
+/**
+ * The VAT % shared by every line, as typed, or null when lines differ.
+ * An empty bill has no shared rate either.
+ */
+export function getCommonTaxRate(items = []) {
+  if (!items.length) return null;
+  const first = toFiniteNumber(items[0]?.taxRate, 0);
+  const same = items.every((item) => toFiniteNumber(item?.taxRate, 0) === first);
+  if (!same) return null;
+  const raw = items[0]?.taxRate;
+  return raw === undefined || raw === null ? "0" : String(raw);
+}
+
+/** Quantity of a product already on the bill, counted in its primary unit. */
+export function getBilledPrimaryQuantity(items = [], productId, conversionRate = 0) {
+  const rate = toFiniteNumber(conversionRate, 0);
+  return items.reduce((sum, item) => {
+    if (item?.itemType !== "part" || String(item.productId) !== String(productId)) return sum;
+    const quantity = toFiniteNumber(item.quantity, 0);
+    if ((item.unitType || "primary") === "secondary") {
+      return sum + (rate > 0 ? quantity / rate : quantity);
+    }
+    return sum + quantity;
+  }, 0);
+}
+
+/** Sale price for the chosen unit; the second unit falls back to primary ÷ rate. */
+export function getProductUnitPrice(product, unitType = "primary") {
+  if (!product) return 0;
+  if (unitType === "secondary") {
+    const explicit = toFiniteNumber(product.secondarySalePrice, 0);
+    if (explicit > 0) return explicit;
+    const rate = toFiniteNumber(product.conversionRate, 0);
+    const primary = toFiniteNumber(product.salePrice, 0);
+    return rate > 0 && primary > 0 ? Number((primary / rate).toFixed(4)) : 0;
+  }
+  return toFiniteNumber(product.salePrice, 0);
+}
+
+/** A product sold in two units, like a case of 24 cans. */
+export function hasSecondaryUnit(product) {
+  return Boolean(String(product?.secondaryUnit || "").trim()) && toFiniteNumber(product?.conversionRate, 0) > 0;
+}
+
+/** Inventory items set up as a service carry no stock. */
+export function isServiceProduct(product) {
+  return String(product?.itemType || "").toLowerCase() === "service";
 }

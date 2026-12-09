@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Banknote, Landmark } from 'lucide-react';
 import SearchableSelect from './SearchableSelect';
+import BankQuickCreate from './BankQuickCreate.jsx';
 import NoteTextarea from './NoteTextarea.jsx';
 import { api } from '../../lib/api';
 import { useI18n } from '../../lib/i18n.jsx';
@@ -135,6 +136,13 @@ export default function PaymentMethodFields({
       }),
     [banks, t]
   );
+
+  const handleBankCreated = (bank) => {
+    if (!bank?.id) return;
+    setBanks((previous) => uniqById([...previous, bank]));
+    setBankError('');
+    updateValue({ paymentMethod: 'bank', bankId: bank.id });
+  };
 
   const selectedBank = useMemo(
     () => banks.find((bank) => bank.id === bankId) || null,
@@ -294,6 +302,8 @@ export default function PaymentMethodFields({
                 {bankError}
               </p>
             )}
+
+            <BankQuickCreate onCreated={handleBankCreated} disabled={loadingBanks} />
           </div>
         </div>
       )}

@@ -1,39 +1,86 @@
-import DateDisplay from '../../components/form/DateDisplay.jsx';
+import DateDisplay from "../../components/form/DateDisplay.jsx";
 
 const STATEMENT_COL_SPAN = 6;
 
 function paymentLabelOf(row) {
-  const label = String(row?.paymentDisplay?.label || '').trim();
-  return !label || label === '-' ? '' : label;
+  const label = String(row?.paymentDisplay?.label || "").trim();
+  return !label || label === "-" ? "" : label;
+}
+
+function cleanDisplayText(value) {
+  const text = String(value ?? "").trim();
+  if (!text || text === "-" || text === "—" || text === "--") return "";
+  return text;
 }
 
 export function StatementParticulars({ row, showParty, hideType = false }) {
   const paymentLabel = paymentLabelOf(row);
-  const meta = [hideType ? null : row.typeMeta?.label, paymentLabel].filter(Boolean).join(' · ');
+  const meta = [hideType ? null : row.typeMeta?.label, paymentLabel]
+    .filter(Boolean)
+    .join(" · ");
+  const referenceText = cleanDisplayText(row.referenceDisplay);
+  const partyText = showParty ? cleanDisplayText(row.partyDisplay) : "";
+
+  if (!referenceText && !partyText && !meta) {
+    return (
+      <div className="min-w-0 space-y-0.5">
+        <p className="font-medium leading-snug text-ink">-</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-w-0 space-y-0.5">
-      <p className="font-medium leading-snug text-ink">{row.referenceDisplay}</p>
-      {showParty ? (
-        <p className="text-[11px] leading-snug text-secondary-500">{row.partyDisplay}</p>
+      {referenceText ? (
+        <p className="font-medium leading-snug text-ink">{referenceText}</p>
       ) : null}
-      {meta ? <p className="text-[11px] leading-snug text-secondary-500">{meta}</p> : null}
+      {partyText ? (
+        <p className="text-[11px] leading-snug text-secondary-500">
+          {partyText}
+        </p>
+      ) : null}
+      {meta ? (
+        <p className="text-[11px] leading-snug text-secondary-500">{meta}</p>
+      ) : null}
     </div>
   );
 }
 
-function StatementMoney({ value, formatMoney, className = '' }) {
+function StatementMoney({ value, formatMoney, className = "" }) {
   const amount = Number(value || 0);
+  if (amount > 0) {
+    // Numbers stay on one line, right-clipped inside their own cell
+    // so Debit / Credit / Balance never overlap each other.
+    return (
+      <span
+        className={`block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums ${className}`}
+        title={formatMoney(amount)}
+      >
+        {formatMoney(amount)}
+      </span>
+    );
+  }
+  // Empty slot: plain "-" centered in the middle of the Debit / Credit cell,
+  // so it sits under the header instead of hugging the right edge
+  // where the numbers end.
   return (
-    <span className={`inline-block whitespace-nowrap tabular-nums ${className}`}>
-      {amount > 0 ? formatMoney(amount) : '—'}
+    <span className={`block w-full text-center tabular-nums ${className}`}>
+      -
     </span>
   );
 }
 
-function StatementTableHead({ t, showSort, onToggleSort, SortIcon, compact = false }) {
+function StatementTableHead({
+  t,
+  showSort,
+  onToggleSort,
+  SortIcon,
+  compact = false,
+}) {
   return (
-    <thead className={`${compact ? 'text-[10px]' : 'text-xs'} uppercase tracking-wide text-ink`}>
+    <thead
+      className={`${compact ? "text-[10px]" : "text-xs"} uppercase tracking-wide text-ink`}
+    >
       <tr className="border-b border-secondary-200">
         <th className="party-statement-col-date py-2 pr-2 text-left">
           {showSort ? (
@@ -42,26 +89,44 @@ function StatementTableHead({ t, showSort, onToggleSort, SortIcon, compact = fal
               onClick={onToggleSort}
               className="inline-flex items-center gap-1 font-semibold hover:text-secondary-700 dark:hover:text-secondary-300"
             >
-              {t('common.date')}
+              {t("common.date")}
               {SortIcon}
             </button>
           ) : (
-            t('common.date')
+            t("common.date")
           )}
         </th>
-        <th className="party-statement-col-details py-2 pr-2 text-left">{t('ledger.transaction')}</th>
-        <th className="party-statement-col-note py-2 px-2 text-left">{t('ledger.note')}</th>
-        <th className="party-statement-col-money py-2 pl-2 text-right">{t('ledger.debit')}</th>
-        <th className="party-statement-col-money py-2 pl-2 text-right">{t('ledger.credit')}</th>
-        <th className="party-statement-col-money py-2 pl-2 text-right">{t('ledger.balance')}</th>
+        <th className="party-statement-col-details py-2 pr-2 text-left">
+          {t("ledger.transaction")}
+        </th>
+        <th className="party-statement-col-note py-2 px-2 text-left">
+          {t("ledger.note")}
+        </th>
+        <th className="party-statement-col-money py-2 pl-2 text-right">
+          {t("ledger.debit")}
+        </th>
+        <th className="party-statement-col-money py-2 pl-2 text-right">
+          {t("ledger.credit")}
+        </th>
+        <th className="party-statement-col-money py-2 pl-2 text-right">
+          {t("ledger.balance")}
+        </th>
       </tr>
     </thead>
   );
 }
 
-function StatementTableRow({ row, showParty, t, formatMoney, getBalanceToneClass, interactive = false }) {
+function StatementTableRow({
+  row,
+  showParty,
+  formatMoney,
+  getBalanceToneClass,
+  interactive = false,
+}) {
   return (
-    <tr className={`align-top ${interactive ? 'transition-colors hover:bg-mist/50 dark:hover:bg-slate-800/20' : ''}`}>
+    <tr
+      className={`align-top ${interactive ? "transition-colors hover:bg-mist/50 dark:hover:bg-slate-800/20" : ""}`}
+    >
       <td className="party-statement-col-date whitespace-nowrap py-2 pr-2">
         <DateDisplay date={row.date} format="DD/MM/YYYY" />
       </td>
@@ -70,8 +135,12 @@ function StatementTableRow({ row, showParty, t, formatMoney, getBalanceToneClass
       </td>
       <td className="party-statement-col-note py-2 px-2 text-left text-secondary-600">
         {row.noteDisplay ? (
-          <p className="whitespace-pre-wrap break-words leading-snug">{row.noteDisplay}</p>
-        ) : null}
+          <p className="whitespace-pre-wrap break-words leading-snug">
+            {row.noteDisplay}
+          </p>
+        ) : (
+          <span className="inline-block text-left text-secondary-300">-</span>
+        )}
       </td>
       <td className="party-statement-col-money py-2 pl-2 text-right text-rose-700">
         <StatementMoney value={row.debit} formatMoney={formatMoney} />
@@ -79,8 +148,15 @@ function StatementTableRow({ row, showParty, t, formatMoney, getBalanceToneClass
       <td className="party-statement-col-money py-2 pl-2 text-right text-emerald-700">
         <StatementMoney value={row.credit} formatMoney={formatMoney} />
       </td>
-      <td className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(row.runningBalance)}`}>
-        <span className="inline-block whitespace-nowrap tabular-nums">{formatMoney(row.runningBalance)}</span>
+      <td
+        className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(row.runningBalance)}`}
+      >
+        <span
+          className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums"
+          title={formatMoney(row.runningBalance)}
+        >
+          {formatMoney(row.runningBalance)}
+        </span>
       </td>
     </tr>
   );
@@ -114,49 +190,46 @@ export function PartyStatementPrintSheet({
               />
             ) : null}
             <div className="min-w-0">
-              <h1 className={`font-serif font-bold leading-tight text-ink ${logoSrc ? 'text-xl' : 'text-2xl'}`}>
-                {biz?.companyName || 'PasalManager'}
+              <h1
+                className={`font-serif font-bold leading-tight text-ink ${logoSrc ? "text-xl" : "text-2xl"}`}
+              >
+                {biz?.companyName || "PasalManager"}
               </h1>
-              {(biz?.address || biz?.phone || biz?.email || biz?.panVat) ? (
+              {biz?.address || biz?.phone || biz?.email || biz?.panVat ? (
                 <div className="mt-1 space-y-0.5">
-                  {biz?.address ? <p className="whitespace-pre-wrap text-[11px] leading-snug text-secondary-500">{biz.address}</p> : null}
-                  {(biz?.phone || biz?.email) ? <p className="text-[11px] text-secondary-500">{[biz.phone, biz.email].filter(Boolean).join('  ·  ')}</p> : null}
-                  {biz?.panVat ? <p className="text-[11px] font-semibold text-secondary-700">PAN / VAT No: {biz.panVat}</p> : null}
+                  {biz?.address ? (
+                    <p className="whitespace-pre-wrap text-[11px] leading-snug text-secondary-500">
+                      {biz.address}
+                    </p>
+                  ) : null}
+                  {biz?.phone || biz?.email ? (
+                    <p className="text-[11px] text-secondary-500">
+                      {[biz.phone, biz.email].filter(Boolean).join("  ·  ")}
+                    </p>
+                  ) : null}
+                  {biz?.panVat ? (
+                    <p className="text-[11px] font-semibold text-secondary-700">
+                      PAN / VAT No: {biz.panVat}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
             </div>
           </div>
           <div className="min-w-[10rem] text-right">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-primary-600">{t('ledger.statementTitle')}</p>
-            <p className="mt-1 text-sm font-semibold text-ink">{selectedPartyLabel}</p>
-            <p className="mt-1 text-[11px] text-secondary-500">{timeSpanLabel}</p>
-            <p className="mt-1.5 text-[11px] text-secondary-400" data-printed-at />
-          </div>
-        </div>
-        <div className="border-b border-secondary-200 bg-mist px-4 py-3 sm:px-5">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">{balanceLabel}</p>
-              <p className={`mt-1 whitespace-nowrap text-sm font-semibold tabular-nums ${balanceToneClass}`}>
-                {formatMoney(Math.abs(ledgerSummary.currentBalance))}
-              </p>
-            </div>
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">{t('ledger.totalDebit')}</p>
-              <p className="mt-1 whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
-                {formatMoney(ledgerSummary.totalDebit)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">{t('ledger.totalCredit')}</p>
-              <p className="mt-1 whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
-                {formatMoney(ledgerSummary.totalCredit)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">{t('ledger.totalEntries')}</p>
-              <p className="mt-1 text-sm font-semibold text-ink">{ledgerSummary.entries}</p>
-            </div>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-primary-600">
+              {t("ledger.statementTitle")}
+            </p>
+            <p className="mt-1 text-sm font-semibold text-ink">
+              {selectedPartyLabel}
+            </p>
+            <p className="mt-1 text-[11px] text-secondary-500">
+              {timeSpanLabel}
+            </p>
+            <p
+              className="mt-1.5 text-[11px] text-secondary-400"
+              data-printed-at
+            />
           </div>
         </div>
         <div className="px-4 py-3 sm:px-5">
@@ -165,7 +238,12 @@ export function PartyStatementPrintSheet({
             <tbody className="divide-y divide-slate-100">
               {statementRows.length === 0 ? (
                 <tr>
-                  <td colSpan={STATEMENT_COL_SPAN} className="py-4 text-center text-secondary-400">{t('ledger.noTransactions')}</td>
+                  <td
+                    colSpan={STATEMENT_COL_SPAN}
+                    className="py-4 text-center text-secondary-400"
+                  >
+                    {t("ledger.noTransactions")}
+                  </td>
                 </tr>
               ) : (
                 statementRows.map((row) => (
@@ -173,7 +251,6 @@ export function PartyStatementPrintSheet({
                     key={`print-${row.type}-${row.id}`}
                     row={row}
                     showParty={showParty}
-                    t={t}
                     formatMoney={formatMoney}
                     getBalanceToneClass={getBalanceToneClass}
                   />
@@ -182,10 +259,50 @@ export function PartyStatementPrintSheet({
             </tbody>
           </table>
         </div>
+        <div className="border-t border-secondary-200 bg-mist px-4 py-3 sm:px-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
+                {balanceLabel}
+              </p>
+              <p
+                className={`mt-1 whitespace-nowrap text-sm font-semibold tabular-nums ${balanceToneClass}`}
+              >
+                {formatMoney(Math.abs(ledgerSummary.currentBalance))}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
+                {t("ledger.totalDebit")}
+              </p>
+              <p className="mt-1 whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
+                {formatMoney(ledgerSummary.totalDebit)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
+                {t("ledger.totalCredit")}
+              </p>
+              <p className="mt-1 whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
+                {formatMoney(ledgerSummary.totalCredit)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
+                {t("ledger.totalEntries")}
+              </p>
+              <p className="mt-1 text-sm font-semibold text-ink">
+                {ledgerSummary.entries}
+              </p>
+            </div>
+          </div>
+        </div>
         <div className="flex items-center justify-between border-t border-secondary-200 bg-mist px-4 py-3 sm:px-5">
-          <p className="text-[11px] text-secondary-400">{t('ledger.totalEntries')}: {ledgerSummary.entries}</p>
           <p className="text-[11px] text-secondary-400">
-            {t('ledger.printedOn')} <span data-printed-date />
+            {t("ledger.totalEntries")}: {ledgerSummary.entries}
+          </p>
+          <p className="text-[11px] text-secondary-400">
+            {t("ledger.printedOn")} <span data-printed-date />
           </p>
         </div>
       </div>
@@ -193,41 +310,55 @@ export function PartyStatementPrintSheet({
   );
 }
 
-function StatementMobileCard({ row, showParty, t, formatMoney, getBalanceToneClass }) {
+function StatementMobileCard({
+  row,
+  showParty,
+  t,
+  formatMoney,
+  getBalanceToneClass,
+}) {
   return (
     <article className="space-y-2 py-3">
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm font-semibold text-ink">
           <DateDisplay date={row.date} format="DD/MM/YYYY" />
         </p>
-        <span className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${row.typeMeta.className}`}>
+        <span
+          className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${row.typeMeta.className}`}
+        >
           {row.typeMeta.label}
         </span>
       </div>
       <StatementParticulars row={row} showParty={showParty} hideType />
       {row.noteDisplay ? (
         <p className="whitespace-pre-wrap break-words text-sm text-secondary-600">
-          <span className="font-semibold text-secondary-400">{t('ledger.note')}: </span>
+          <span className="font-semibold text-secondary-400">
+            {t("ledger.note")}:{" "}
+          </span>
           {row.noteDisplay}
         </p>
       ) : null}
       <dl className="grid grid-cols-3 gap-2 text-[11px]">
         <div className="min-w-0">
-          <dt className="text-secondary-400">{t('ledger.debit')}</dt>
+          <dt className="text-secondary-400">{t("ledger.debit")}</dt>
           <dd className="mt-0.5 font-semibold text-rose-700">
             <StatementMoney value={row.debit} formatMoney={formatMoney} />
           </dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-secondary-400">{t('ledger.credit')}</dt>
+          <dt className="text-secondary-400">{t("ledger.credit")}</dt>
           <dd className="mt-0.5 font-semibold text-emerald-700">
             <StatementMoney value={row.credit} formatMoney={formatMoney} />
           </dd>
         </div>
         <div className="min-w-0 text-right">
-          <dt className="text-secondary-400">{t('ledger.balance')}</dt>
-          <dd className={`mt-0.5 font-semibold ${getBalanceToneClass(row.runningBalance)}`}>
-            <span className="inline-block whitespace-nowrap tabular-nums">{formatMoney(row.runningBalance)}</span>
+          <dt className="text-secondary-400">{t("ledger.balance")}</dt>
+          <dd
+            className={`mt-0.5 font-semibold ${getBalanceToneClass(row.runningBalance)}`}
+          >
+            <span className="inline-block whitespace-nowrap tabular-nums">
+              {formatMoney(row.runningBalance)}
+            </span>
           </dd>
         </div>
       </dl>
@@ -247,7 +378,7 @@ export function PartyStatementEntries({
 }) {
   const empty = (
     <p className="py-6 text-center text-sm text-secondary-400">
-      {isBusy ? t('common.loading') : t('ledger.noTransactions')}
+      {isBusy ? t("common.loading") : t("ledger.noTransactions")}
     </p>
   );
 
@@ -259,7 +390,7 @@ export function PartyStatementEntries({
           onClick={onToggleSort}
           className="inline-flex min-h-[40px] items-center gap-1 text-xs font-semibold text-ink"
         >
-          {t('common.date')}
+          {t("common.date")}
           {SortIcon}
         </button>
       </div>
@@ -267,15 +398,15 @@ export function PartyStatementEntries({
         {statementRows.length === 0
           ? empty
           : statementRows.map((row) => (
-            <StatementMobileCard
-              key={`${row.type}-${row.id}`}
-              row={row}
-              showParty={showParty}
-              t={t}
-              formatMoney={formatMoney}
-              getBalanceToneClass={getBalanceToneClass}
-            />
-          ))}
+              <StatementMobileCard
+                key={`${row.type}-${row.id}`}
+                row={row}
+                showParty={showParty}
+                t={t}
+                formatMoney={formatMoney}
+                getBalanceToneClass={getBalanceToneClass}
+              />
+            ))}
       </div>
 
       <div className="hidden overflow-x-auto md:block">
@@ -289,8 +420,11 @@ export function PartyStatementEntries({
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
             {statementRows.length === 0 ? (
               <tr>
-                <td colSpan={STATEMENT_COL_SPAN} className="py-4 text-center text-secondary-400">
-                  {isBusy ? t('common.loading') : t('ledger.noTransactions')}
+                <td
+                  colSpan={STATEMENT_COL_SPAN}
+                  className="py-4 text-center text-secondary-400"
+                >
+                  {isBusy ? t("common.loading") : t("ledger.noTransactions")}
                 </td>
               </tr>
             ) : (
@@ -299,7 +433,6 @@ export function PartyStatementEntries({
                   key={`${row.type}-${row.id}`}
                   row={row}
                   showParty={showParty}
-                  t={t}
                   formatMoney={formatMoney}
                   getBalanceToneClass={getBalanceToneClass}
                   interactive

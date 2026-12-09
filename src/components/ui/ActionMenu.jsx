@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { MoreVertical } from 'lucide-react';
@@ -14,48 +14,44 @@ export default function ActionMenu({
   const buttonRef = useRef(null);
   const dropdownRef = useRef(null);
 
-  useEffect(() => {
-    if (!open) return;
+  // Place the menu once it is in the page, so its real height is known and it can
+  // open upwards (or shrink and scroll) instead of running off the bottom of the screen.
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return undefined;
+    }
 
     const updatePosition = () => {
       const rect = buttonRef.current?.getBoundingClientRect();
       const dropdown = dropdownRef.current;
-
-      if (!rect) return;
+      if (!rect || !dropdown) return;
 
       const padding = 8;
-      const dropdownWidth = 176;
+      const gap = 4;
+      const dropdownWidth = dropdown.offsetWidth || 176;
+      const dropdownHeight = dropdown.scrollHeight || dropdown.offsetHeight || 0;
 
-      // real height (no guessing)
-      const dropdownHeight = dropdown?.offsetHeight || 0;
-
-      let left = rect.left;
-      let top = rect.bottom + 4;
-
-      // horizontal clamp
-      if (left + dropdownWidth > window.innerWidth) {
-        left = window.innerWidth - dropdownWidth - padding;
-      }
+      // Line the menu's right edge up with the button, then keep it on screen.
+      let left = rect.right - dropdownWidth;
+      left = Math.min(left, window.innerWidth - dropdownWidth - padding);
       left = Math.max(padding, left);
 
-      // space checks
-      const spaceBelow = window.innerHeight - rect.bottom;
-      const spaceAbove = rect.top;
+      const spaceBelow = window.innerHeight - rect.bottom - gap - padding;
+      const spaceAbove = rect.top - gap - padding;
+      const openUp = dropdownHeight > spaceBelow && spaceAbove > spaceBelow;
+      const room = openUp ? spaceAbove : spaceBelow;
+      const height = Math.min(dropdownHeight, Math.max(room, 0));
+      const top = openUp ? rect.top - gap - height : rect.bottom + gap;
 
-      const shouldOpenUp =
-        dropdownHeight > 0 &&
-        spaceBelow < dropdownHeight + 8 &&
-        spaceAbove > dropdownHeight + 8;
-
-      if (shouldOpenUp) {
-        top = rect.top - dropdownHeight - 4;
-      }
-
-      setMenuStyle({ left, top });
+      setMenuStyle({
+        left,
+        top,
+        maxHeight: dropdownHeight > room ? Math.max(room, 0) : undefined,
+      });
     };
 
-    // run after render so height exists
-    requestAnimationFrame(updatePosition);
+    updatePosition();
 
     const handleOutside = (e) => {
       if (
@@ -70,27 +66,34 @@ export default function ActionMenu({
       if (e.key === 'Escape') setOpen(false);
     };
 
+    // Scrolling the page would leave the menu floating away from its button.
+    const handleScroll = (e) => {
+      if (dropdownRef.current?.contains(e.target)) return;
+      updatePosition();
+    };
+
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleKey);
     window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
+    window.addEventListener('scroll', handleScroll, true);
 
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleKey);
       window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
+      window.removeEventListener('scroll', handleScroll, true);
     };
   }, [open]);
 
   const enabledActions = actions.filter(Boolean);
 
   const dropdown =
-    open && menuStyle ? (
+    open ? (
       <div
         ref={dropdownRef}
-        className="fixed w-44 rounded-xl border border-secondary-200 bg-white py-1 text-left shadow-xl shadow-slate-900/15 dark:border-slate-800 dark:bg-slate-950 z-[9999]"
-        style={menuStyle}
+        role="menu"
+        className="fixed z-[9999] w-44 overflow-y-auto rounded-xl border border-secondary-200 bg-white py-1 text-left shadow-xl shadow-slate-900/15 dark:border-slate-800 dark:bg-slate-950"
+        style={menuStyle || { left: 0, top: 0, visibility: 'hidden' }}
       >
         {enabledActions.map((action) => {
           const Icon = action.icon;

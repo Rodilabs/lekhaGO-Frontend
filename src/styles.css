@@ -35,6 +35,10 @@
   --color-primary-hex: #9b6835;
 }
 
+/* The page itself is the only thing that scrolls up and down, like a phone
+   app. Sideways overflow is clipped rather than hidden: `hidden` turns each
+   box into a scroll area of its own, and on phones a swipe could stop in one
+   of those empty boxes instead of moving the page. */
 html,
 body,
 #root {
@@ -42,11 +46,13 @@ body,
   max-width: 100%;
   min-height: 100%;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 html {
   background-color: rgb(var(--color-mist));
   -webkit-text-size-adjust: 100%;
+  overscroll-behavior-x: none;
 }
 
 body {
@@ -55,8 +61,14 @@ body {
   font-variant-numeric: tabular-nums;
   @apply bg-mist text-ink;
   min-height: 100dvh;
-  overscroll-behavior-x: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Older phones without `clip` fall back to `hidden`. */
+@supports not (overflow: clip) {
+  .overflow-x-clip {
+    overflow-x: hidden;
+  }
 }
 
 .glass {
@@ -222,17 +234,18 @@ thead th,
   border-collapse: collapse;
 }
 .party-statement-col-date {
-  width: 13%;
+  width: 12%;
 }
 .party-statement-col-details {
-  width: 26%;
+  width: 24%;
 }
 .party-statement-col-note {
-  width: 25%;
+  width: 19%;
 }
 .party-statement-col-money {
-  width: 12%;
+  width: 15%;
   white-space: nowrap;
+  min-width: 0;
 }
 .party-statement-sheet .party-statement-table th,
 .party-statement-sheet .party-statement-table td {
@@ -240,12 +253,21 @@ thead th,
   padding-bottom: 6px;
   vertical-align: top;
   overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
 }
 .party-statement-sheet .party-statement-col-date,
 .party-statement-sheet .party-statement-col-money,
 .party-statement-table .party-statement-col-money {
   overflow-wrap: normal;
   word-break: keep-all;
+  overflow: hidden;
+}
+.party-statement-sheet .party-statement-col-money > span,
+.party-statement-table .party-statement-col-money > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .print-template {
@@ -372,6 +394,33 @@ thead th,
   body.thermal-printing > .thermal-print-clone {
     display: block !important;
   }
+
+  /* Barcode labels printed on this page. A hidden frame is omitted by the
+     rule above (`body > *`) and comes out as a blank sheet. */
+  body.barcode-printing > .barcode-print-clone {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    opacity: 1 !important;
+    visibility: visible !important;
+    overflow: visible !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  body.barcode-printing > .barcode-print-clone,
+  body.barcode-printing > .barcode-print-clone * {
+    visibility: visible !important;
+    opacity: 1 !important;
+  }
+
+  body.barcode-printing > .barcode-print-clone .label {
+    display: block !important;
+    max-width: none !important;
+  }
 }
 
 
@@ -393,4 +442,134 @@ thead th,
 /* Compact button variant — overrides .btn padding for dense layouts (e.g. unit type selector) */
 .btn-sm {
   @apply px-3 py-1.5 text-xs;
+}
+
+/* ── App-like mobile shell ─────────────────────────────────────────────── */
+:root {
+  --mobile-nav-offset: 0px;
+}
+
+.snackbar-region {
+  bottom: calc(env(safe-area-inset-bottom) + var(--mobile-nav-offset, 0px) + 12px);
+}
+
+@media (min-width: 768px) {
+  .snackbar-region {
+    bottom: auto;
+  }
+}
+
+@keyframes snackbar-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes sheet-pop-in {
+  from { opacity: 0; transform: translateY(16px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Camera barcode scanner: the light line that sweeps the viewfinder. */
+@keyframes barcode-scan-sweep {
+  0% { top: 12%; opacity: 0.4; }
+  50% { opacity: 1; }
+  100% { top: 88%; opacity: 0.4; }
+}
+
+.barcode-scan-line {
+  animation: barcode-scan-sweep 1.6s ease-in-out infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barcode-scan-line {
+    animation: none;
+    top: 50%;
+  }
+}
+
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.snackbar-enter {
+  animation: snackbar-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.sheet-panel {
+  animation: sheet-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  transition: transform 180ms ease-out;
+}
+
+.sheet-backdrop {
+  animation: backdrop-in 200ms ease-out both;
+}
+
+@media (min-width: 768px) {
+  .sheet-panel {
+    animation-name: sheet-pop-in;
+  }
+}
+
+body.sheet-open {
+  overflow: hidden;
+  touch-action: none;
+}
+
+body.sheet-open .sheet-panel {
+  touch-action: pan-y;
+}
+
+/* Feel like an app once installed: no rubber-band page bounce or
+   accidental text selection on taps, and no grey tap flash. */
+@media (display-mode: standalone) {
+  /* Only the page itself: on body it could stop a swipe from reaching it. */
+  html {
+    overscroll-behavior-y: none;
+  }
+
+  button,
+  a,
+  [role="button"],
+  .mobile-tabbar {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+
+/* iOS zooms into any field under 16px. Keep phone fields at 16px. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+.ptr-indicator {
+  transition: transform 180ms ease-out, opacity 180ms ease-out;
+}
+
+.ptr-indicator[data-pulling="true"] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snackbar-enter,
+  .sheet-panel,
+  .sheet-backdrop {
+    animation: none;
+  }
+
+  .sheet-panel,
+  .ptr-indicator,
+  .mobile-tabbar {
+    transition: none;
+  }
 }

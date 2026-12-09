@@ -228,3 +228,16 @@ export function resolveResetPasswordErrorMessage(error, t) {
   if (isOtpError(error)) return resolveOtpErrorMessage(error, t);
   return resolvePasswordErrorMessage(error, t);
 }
+
+export function isGoogleSignupExpiredError(error) {
+  return error?.status === 400 && matchesCode(error, ['SIGNUP_EXPIRED']);
+}
+
+export function resolveGoogleAuthErrorMessage(error, t) {
+  if (isGoogleSignupExpiredError(error)) return t('auth.google.errors.signupExpired');
+  if (error?.status === 401) return t('auth.google.errors.failed');
+  if (error?.status === 409) return t('auth.google.errors.linkedElsewhere');
+  if (error?.status === 403) return t('auth.google.errors.inactive');
+  if (error?.status === 503) return t('auth.google.errors.notSetUp');
+  return resolveAuthErrorMessage(error, t);
+}

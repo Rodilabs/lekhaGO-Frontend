@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeLineTotal,
+  getLineDiscount,
   getComputedServiceTotals,
   getServiceAttachmentUrls,
   getServiceItems,
@@ -105,5 +107,70 @@ describe("isPlaceholderItem", () => {
         lineTotal: 0,
       }),
     ).toBe(false);
+  });
+});
+
+describe("computeLineTotal", () => {
+  it("subtracts the line discount from quantity × price", () => {
+    expect(computeLineTotal({ quantity: "2", unitPrice: "150", discount: "50" })).toBe(250);
+  });
+
+  it("never goes below zero and ignores negative discounts", () => {
+    expect(computeLineTotal({ quantity: 1, unitPrice: 100, discount: 500 })).toBe(0);
+    expect(computeLineTotal({ quantity: 1, unitPrice: 100, discount: -20 })).toBe(100);
+  });
+});
+
+describe("getLineDiscount", () => {
+  it("uses an explicit discount when present", () => {
+    expect(getLineDiscount({ quantity: 1, unitPrice: 100, lineTotal: 100, discount: "10" })).toBe(10);
+  });
+
+  it("recovers the discount from a saved line total", () => {
+    expect(getLineDiscount({ quantity: 2, unitPrice: 100, lineTotal: 170 })).toBe(30);
+    expect(getLineDiscount({ quantity: 2, unitPrice: 100, lineTotal: 200 })).toBe(0);
+  });
+});
+
+describe("bill line helpers", () => {
+  it("flags lines without a price or quantity", async () => {
+    const { hasZeroAmount } = await import("./serviceOrderUtils.js");
+    expect(hasZeroAmount({ unitPrice: "0", quantity: "1" })).toBe(true);
+    expect(hasZeroAmount({ unitPrice: "", quantity: "1" })).toBe(true);
+    expect(hasZeroAmount({ unitPrice: "50", quantity: "0" })).toBe(true);
+    expect(hasZeroAmount({ unitPrice: "50", quantity: "2" })).toBe(false);
+  });
+
+  it("reports the VAT rate shared by every line", async () => {
+    const { getCommonTaxRate } = await import("./serviceOrderUtils.js");
+    expect(getCommonTaxRate([])).toBeNull();
+    expect(getCommonTaxRate([{ taxRate: "13" }, { taxRate: 13 }])).toBe("13");
+    expect(getCommonTaxRate([{ taxRate: "0" }, { taxRate: "" }])).toBe("0");
+    expect(getCommonTaxRate([{ taxRate: "13" }, { taxRate: "10" }])).toBeNull();
+  });
+
+  it("counts billed quantity in the primary unit", async () => {
+    const { getBilledPrimaryQuantity } = await import("./serviceOrderUtils.js");
+    const items = [
+      { itemType: "part", productId: "p1", quantity: "2", unitType: "primary" },
+      { itemType: "part", productId: "p1", quantity: "12", unitType: "secondary" },
+      { itemType: "part", productId: "p2", quantity: "5", unitType: "primary" },
+      { itemType: "labor", productId: "", quantity: "1" },
+    ];
+    expect(getBilledPrimaryQuantity(items, "p1", 24)).toBe(2.5);
+    expect(getBilledPrimaryQuantity(items, "p2", 0)).toBe(5);
+  });
+});
+
+describe("product unit helpers", () => {
+  it("prices the second unit from its own price or the conversion rate", async () => {
+    const { getProductUnitPrice, hasSecondaryUnit } = await import("./serviceOrderUtils.js");
+    const product = { salePrice: 2400, secondaryUnit: "can", conversionRate: 24 };
+    expect(getProductUnitPrice(product, "primary")).toBe(2400);
+    expect(getProductUnitPrice(product, "secondary")).toBe(100);
+    expect(getProductUnitPrice({ ...product, secondarySalePrice: 110 }, "secondary")).toBe(110);
+    expect(getProductUnitPrice({ salePrice: 0 }, "primary")).toBe(0);
+    expect(hasSecondaryUnit(product)).toBe(true);
+    expect(hasSecondaryUnit({ secondaryUnit: "can", conversionRate: 0 })).toBe(false);
   });
 });
