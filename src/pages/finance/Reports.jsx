@@ -168,6 +168,7 @@ const EMPTY_PURCHASE_OVERVIEW = Object.freeze({
   totals: { ...EMPTY_METRIC_TOTALS, cashPaid: 0 },
   series: [],
   outgoingSeries: [],
+  ranking: [],
   limitedCount: 0,
   // Server-side total bills in range (before the limit=500 cap), so the UI
   // can say "showing N of M" when the list is truncated.
@@ -1212,6 +1213,7 @@ function PopularRankingCard({
 function PurchaseExpenseOverviewSection({
   purchases,
   purchaseSeries,
+  purchaseRanking = [],
   expenses,
   outgoingSeries,
   combinedTotal,
@@ -1223,8 +1225,6 @@ function PurchaseExpenseOverviewSection({
   formatCompactMoney,
   caption,
   rangeHint,
-  limitedCount,
-  fullCount,
   filterCard,
 }) {
   const purchaseChartData = (
@@ -1289,14 +1289,6 @@ function PurchaseExpenseOverviewSection({
                   <span>{t("analytics.purchaseCount")}</span>
                   <span className="font-medium text-ink">
                     {formatQuantityValue(purchases?.count)}
-                    {Number.isFinite(limitedCount) &&
-                    Number.isFinite(fullCount) &&
-                    fullCount > limitedCount ? (
-                      <span className="font-normal text-secondary-400">
-                        {" "}
-                        / {formatQuantityValue(fullCount)}
-                      </span>
-                    ) : null}
                   </span>
                 </p>
                 <p className="flex items-center justify-between gap-3">
@@ -1395,19 +1387,122 @@ function PurchaseExpenseOverviewSection({
           </div>
 
           {hasPurchaseRows ? (
-            <div className="card xl:col-span-1">
-              <h4 className="font-serif text-xl text-ink">
-                {t("analytics.purchaseBills")}
-              </h4>
-              <p className="mt-1 text-sm text-secondary-500">
-                {t("analytics.purchaseExpenseSubtitle")}
-              </p>
-              <div className="mt-4 h-[320px]">
-                <PieChart
-                  data={purchaseChartData}
-                  height={320}
-                  valueFormatter={formatMoney}
-                />
+            <div className="grid gap-6 xl:grid-cols-3">
+              <div className="card xl:col-span-1">
+                <h4 className="font-serif text-xl text-ink">
+                  {t("analytics.purchaseBills")}
+                </h4>
+                <p className="mt-1 text-sm text-secondary-500">
+                  {t("analytics.purchaseChartSubtitle")}
+                </p>
+                <div className="mt-4 h-[320px]">
+                  <PieChart
+                    data={purchaseChartData}
+                    height={320}
+                    valueFormatter={formatMoney}
+                  />
+                </div>
+              </div>
+
+              <div className="card xl:col-span-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-serif text-xl text-ink">
+                      {t("analytics.purchaseRanking")}
+                    </h4>
+                    <p className="mt-1 text-sm text-secondary-500">
+                      {t("analytics.purchaseRankingSubtitle")}
+                    </p>
+                  </div>
+                  <span className="text-xs text-secondary-500">
+                    {formatQuantityValue(purchaseRanking.length)}{" "}
+                    {t("analytics.points")}
+                  </span>
+                </div>
+
+                {purchaseRanking.length === 0 ? (
+                  <p className="mt-4 text-sm text-secondary-500">
+                    {t("analytics.noPurchaseRanking")}
+                  </p>
+                ) : (
+                  <div className="mt-4 max-h-[510px] space-y-3 overflow-y-auto pr-1">
+                    {purchaseRanking.map((row) => (
+                      <div
+                        key={`${row.supplierKey}-${row.rank}`}
+                        className="rounded-3xl border border-secondary-200/70 bg-mist/70 p-4 dark:border-slate-800/70 dark:bg-slate-900/40"
+                      >
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-3">
+                              <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-full bg-white text-xs font-semibold text-secondary-500 shadow-sm dark:bg-slate-950 dark:text-secondary-300">
+                                #{row.rank}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-base font-semibold text-ink">
+                                  {row.supplierName ||
+                                    t("analytics.unknownSupplier")}
+                                </p>
+                                <p className="mt-1 text-xs text-secondary-500">
+                                  {t("analytics.shareOfTotal")}:{" "}
+                                  {formatPercentValue(row.shareOfTotal)}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-left sm:text-right">
+                            <p className="text-lg font-semibold text-ink">
+                              {formatMoney(row.total)}
+                            </p>
+                            <p className="mt-1 text-xs text-secondary-500">
+                              {t("analytics.averagePurchaseTotal")}:{" "}
+                              {formatMoney(row.averagePurchaseTotal)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 h-2 overflow-hidden rounded-full bg-secondary-200/80 dark:bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-primary-500"
+                            style={{
+                              width: `${Math.min(
+                                Math.max(row.shareOfTotal * 100, 0),
+                                100,
+                              )}%`,
+                            }}
+                          />
+                        </div>
+
+                        <div className="mt-4 grid gap-3 text-xs text-secondary-500 sm:grid-cols-2 xl:grid-cols-3">
+                          <div>
+                            <p className="uppercase tracking-[0.14em]">
+                              {t("analytics.paid")}
+                            </p>
+                            <p className="mt-1 font-medium text-emerald-600 dark:text-emerald-400">
+                              {formatMoney(row.cashPaid)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="uppercase tracking-[0.14em]">
+                              {t("analytics.pending")}
+                            </p>
+                            <p className="mt-1 font-medium text-rose-600 dark:text-rose-400">
+                              {formatMoney(row.pending)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="uppercase tracking-[0.14em]">
+                              {t("analytics.purchaseCount")}
+                            </p>
+                            <p className="mt-1 font-medium text-ink">
+                              {formatQuantityValue(row.purchaseCount)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ) : null}
@@ -1720,7 +1815,7 @@ function ExpenseCategoryAnalyticsSection({
                 </span>
               </div>
 
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 max-h-[510px] space-y-3 overflow-y-auto pr-1">
                 {rows.map((row) => (
                   <div
                     key={`${row.categoryKey}-${row.rank}`}
@@ -2513,10 +2608,66 @@ export default function Reports() {
           };
         });
 
+        // Rank purchases by supplier (highest spend → lowest), same idea
+        // as the expense category ranking. Falls back to invoice no when
+        // no supplier name is attached.
+        const supplierBuckets = new Map();
+        items.forEach((item) => {
+          const supplierName =
+            String(
+              item?.partyName ||
+                item?.supplierName ||
+                item?.Party?.name ||
+                item?.Supplier?.name ||
+                "",
+            ).trim() ||
+            String(item?.invoiceNo || item?.billNo || "").trim();
+          const key = supplierName || "unknown";
+          const total = asNumber(
+            item?.total ?? item?.grandTotal ?? item?.amount ?? 0,
+          );
+          const paid = asNumber(
+            item?.paidAmount ?? item?.amountReceived ?? item?.paid ?? 0,
+          );
+          const bucket = supplierBuckets.get(key) || {
+            key,
+            name: supplierName,
+            total: 0,
+            cashPaid: 0,
+            pending: 0,
+            purchaseCount: 0,
+          };
+          bucket.total += total;
+          bucket.cashPaid += Math.min(paid, total > 0 ? total : paid);
+          bucket.pending = Math.max(bucket.total - bucket.cashPaid, 0);
+          bucket.purchaseCount += 1;
+          supplierBuckets.set(key, bucket);
+        });
+        const rankingTotal = [...supplierBuckets.values()].reduce(
+          (sum, row) => sum + asNumber(row?.total),
+          0,
+        );
+        const ranking = [...supplierBuckets.values()]
+          .map((row, index) => ({
+            rank: index + 1,
+            supplierKey: row.key,
+            supplierName: row.name,
+            purchaseCount: row.purchaseCount,
+            total: row.total,
+            cashPaid: row.cashPaid,
+            pending: row.pending,
+            averagePurchaseTotal:
+              row.purchaseCount > 0 ? row.total / row.purchaseCount : 0,
+            shareOfTotal: rankingTotal > 0 ? row.total / rankingTotal : 0,
+          }))
+          .sort((left, right) => right.total - left.total || left.rank - right.rank)
+          .map((row, index) => ({ ...row, rank: index + 1 }));
+
         setPurchaseOverview({
           totals,
           series,
           outgoingSeries,
+          ranking,
           limitedCount: items.length,
           fullCount: asNumber(response?.total) || items.length,
         });
@@ -3471,6 +3622,7 @@ export default function Reports() {
             }
             purchases={purchaseOverview.totals}
             purchaseSeries={purchaseOverview.series}
+            purchaseRanking={purchaseOverview.ranking}
             expenses={expenseCategoryAnalytics.totals}
             outgoingSeries={
               purchaseOverview.outgoingSeries.length > 0
@@ -3489,8 +3641,6 @@ export default function Reports() {
             formatCompactMoney={formatCompactMoney}
             caption={expenseSeriesCaption}
             rangeHint={purchaseExpenseRangeHint}
-            limitedCount={purchaseOverview.limitedCount}
-            fullCount={purchaseOverview.fullCount}
           />
           <ExpenseCategoryAnalyticsSection
             analytics={visibleExpenseCategoryAnalytics}
