@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  balanceSideSign,
   formatDrCrBalance,
+  formatSidedBalance,
   formatLedgerNote,
   normalizeLedgerReportResponse,
   normalizeLedgerRow,
@@ -27,52 +29,54 @@ describe('ledger helpers', () => {
     expect(row.runningBalance).toBe(-1250.5);
   });
 
-  it('shows the full bill amount on a fully paid sale instead of an empty row', () => {
-    const row = normalizeLedgerRow({
-      id: 'row-paid-sale',
-      type: 'sale',
-      referenceNo: 'SAL-0099',
-      date: '2026-05-19T10:15:00.000Z',
-      totalAmount: 5000,
-      paidAmount: 5000,
-      amount: 0,
-      debit: 0,
-      credit: 0,
-      runningBalance: 0,
+  it('shows debit and credit exactly as the backend sends them', () => {
+    // Paid expense: bill total on Credit, cash paid on that bill on Debit.
+    const paidExpense = normalizeLedgerRow({
+      id: 'row-paid-expense',
+      type: 'expense',
+      totalAmount: 2000,
+      paidAmount: 2000,
+      debit: 2000,
+      credit: 2000,
     });
+    expect(paidExpense.debit).toBe(2000);
+    expect(paidExpense.credit).toBe(2000);
 
-    expect(row.debit).toBe(5000);
-    expect(row.credit).toBe(0);
-  });
-
-  it('shows the full bill amount on a partially paid sale', () => {
-    const row = normalizeLedgerRow({
-      id: 'row-partial-sale',
+    // Unpaid sale: no top-up from totalAmount any more.
+    const unpaidSale = normalizeLedgerRow({
+      id: 'row-sale',
       type: 'sale',
       totalAmount: 1000,
       paidAmount: 400,
-      amount: 0,
-      debit: 600,
-      credit: 0,
+      debit: 1000,
+      credit: 400,
     });
+    expect(unpaidSale.debit).toBe(1000);
+    expect(unpaidSale.credit).toBe(400);
 
-    expect(row.debit).toBe(1000);
-    expect(row.credit).toBe(0);
+    const empty = normalizeLedgerRow({ id: 'row-empty', type: 'purchase', totalAmount: 500 });
+    expect(empty.debit).toBe(0);
+    expect(empty.credit).toBe(0);
   });
 
-  it('shows the full bill amount on a fully paid purchase', () => {
+  it('reads the combined and per-party balances with their Dr / Cr sides', () => {
     const row = normalizeLedgerRow({
-      id: 'row-paid-purchase',
-      type: 'purchase',
-      totalAmount: 2000,
-      paidAmount: 2000,
-      amount: 0,
-      debit: 0,
-      credit: 0,
+      id: 'row-bal',
+      type: 'sale',
+      balance: -2000,
+      balanceSide: 'cr',
+      partyBalance: 750,
+      partyBalanceSide: 'Dr',
     });
+    expect(row.balance).toBe(-2000);
+    expect(row.balanceSide).toBe('Cr');
+    expect(row.partyBalance).toBe(750);
+    expect(row.partyBalanceSide).toBe('Dr');
 
-    expect(row.debit).toBe(0);
-    expect(row.credit).toBe(2000);
+    const zero = normalizeLedgerRow({ id: 'row-zero', balance: 0, balanceSide: '' });
+    expect(zero.balance).toBe(0);
+    expect(zero.balanceSide).toBe('');
+    expect(normalizeLedgerRow({ id: 'row-missing' }).balance).toBeNull();
   });
 
   it('keeps payment rows on their natural side', () => {
@@ -132,6 +136,21 @@ describe('ledger helpers', () => {
     expect(report.items).toHaveLength(1);
     expect(report.items[0].runningBalance).toBeNull();
     expect(report.items[0].paymentType.bank.name).toBe('Nabil');
+    expect(report.totals).toBeNull();
+  });
+
+  it('keeps the all-rows totals from the report', () => {
+    const report = normalizeLedgerReportResponse({
+      items: [],
+      total: 0,
+      totals: { debit: '5000', credit: 3000, balance: 2000, balanceSide: 'Dr' },
+    });
+    expect(report.totals).toEqual({
+      debit: 5000,
+      credit: 3000,
+      balance: 2000,
+      balanceSide: 'Dr',
+    });
   });
 
   it('trims ledger notes and localizes the opening-balance system note', () => {
@@ -162,5 +181,16 @@ describe('ledger helpers', () => {
     expect(formatDrCrBalance(250.5, money)).toBe('Rs 250.5 Cr');
     expect(formatDrCrBalance(0, money)).toBe('Rs 0');
     expect(formatDrCrBalance(undefined, money)).toBe('');
+  });
+
+  it('writes a sided balance without the minus sign', () => {
+    const money = (amount) => `Rs ${amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}`;
+    expect(formatSidedBalance(-2000, 'Cr', money)).toBe('Rs 2,000.00 Cr');
+    expect(formatSidedBalance(2000, 'Dr', money)).toBe('Rs 2,000.00 Dr');
+    expect(formatSidedBalance(0, '', money)).toBe('Rs 0.00');
+    expect(formatSidedBalance(null, 'Dr', money)).toBe('');
+    expect(balanceSideSign('Dr')).toBe(-1);
+    expect(balanceSideSign('Cr')).toBe(1);
+    expect(balanceSideSign('')).toBe(0);
   });
 });

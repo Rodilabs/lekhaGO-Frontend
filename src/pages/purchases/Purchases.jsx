@@ -177,7 +177,13 @@ export default function Purchases() {
     invalidate: invalidatePurchases,
   } = usePurchaseStore();
 
-  const [suggestedInvoiceNo, setSuggestedInvoiceNo] = useState("");
+  // Preview numbers from /api/meta/next-sequences. Purchases and expenses
+  // have their own series (PUR- / EXP-), and the form can switch between the
+  // two, so both are kept and the placeholder picks by entry type.
+  const [suggestedInvoiceNos, setSuggestedInvoiceNos] = useState({
+    purchase: "",
+    expense: "",
+  });
   const [productDirectory, setProductDirectory] = useState({});
   const [selectedSupplier, setSelectedSupplier] = useState(null);
 
@@ -780,7 +786,7 @@ const [mobileStep, setMobileStep] = useState("details");
     setEditingId(null);
     setFormMode("create");
     setIsPaid(false);
-    setSuggestedInvoiceNo("");
+    setSuggestedInvoiceNos({ purchase: "", expense: "" });
     setMobileStep("details");
     setProductDirectory({});
     setSelectedSupplier(null);
@@ -807,9 +813,12 @@ const [mobileStep, setMobileStep] = useState("details");
       if (businessId) {
         try {
           const data = await api.getNextSequences();
-          setSuggestedInvoiceNo(data?.nextPurchaseInvoiceNo || "");
+          setSuggestedInvoiceNos({
+            purchase: data?.nextPurchaseInvoiceNo || "",
+            expense: data?.nextExpenseNo || "",
+          });
         } catch {
-          setSuggestedInvoiceNo("");
+          setSuggestedInvoiceNos({ purchase: "", expense: "" });
         }
       }
     } finally {
@@ -902,7 +911,7 @@ const [mobileStep, setMobileStep] = useState("details");
       setDeletedItemIds([]);
       setEditingId(purchaseId);
       setFormMode("edit");
-      setSuggestedInvoiceNo(purchase.invoiceNo || "");
+      setSuggestedInvoiceNos({ purchase: "", expense: "" });
       setIsPaid(
         getPurchaseDueAmount(purchase) <= 0 &&
           String(purchase.status || "").toLowerCase() !== "ordered",
@@ -1635,7 +1644,11 @@ setInvoiceOrder(purchase);
                       onChange={handleHeaderChange}
                       disabled={irdModeEnabled}
                       placeholder={
-                        formMode === "create" ? suggestedInvoiceNo : ""
+                        formMode === "create"
+                          ? header.entryType === "expense"
+                            ? suggestedInvoiceNos.expense
+                            : suggestedInvoiceNos.purchase
+                          : ""
                       }
                     />
                   </div>

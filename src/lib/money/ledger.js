@@ -51,7 +51,21 @@ function pickLedgerItems(payload) {
  * @property {number} debit
  * @property {number} credit
  * @property {number | null} runningBalance
+ * @property {number | null} balance
+ * @property {'Dr' | 'Cr' | ''} balanceSide
+ * @property {number | null} partyBalance
+ * @property {'Dr' | 'Cr' | ''} partyBalanceSide
  * @property {LedgerPaymentType} paymentType
+ */
+
+/**
+ * Totals over every row matching the filters, not just the current page.
+ *
+ * @typedef {Object} LedgerTotals
+ * @property {number} debit
+ * @property {number} credit
+ * @property {number | null} balance
+ * @property {'Dr' | 'Cr' | ''} balanceSide
  */
 
 /**
@@ -60,14 +74,29 @@ function pickLedgerItems(payload) {
  * @property {number} total
  * @property {number} limit
  * @property {number} offset
+ * @property {LedgerTotals | null} totals
  */
 
 /**
+ * "Dr" / "Cr" as sent by the backend, or '' for a zero / unknown side.
+ *
+ * @param {unknown} side
+ * @returns {'Dr' | 'Cr' | ''}
+ */
+export function normalizeBalanceSide(side) {
+  const text = String(side ?? '').trim().toLowerCase();
+  if (text === 'dr') return 'Dr';
+  if (text === 'cr') return 'Cr';
+  return '';
+}
+
+/**
  * Normalize a single backend ledger row without changing accounting direction.
- * Running balance is trusted from the backend as-is. Debit/credit only carry
- * the still-unpaid remainder from the backend, so a fully paid bill would
- * arrive with both sides 0 and render as an amount-less row. Show the full
- * transaction amount (totalAmount) on its natural side instead.
+ * Debit, credit and balances are trusted from the backend as-is. A bill can
+ * carry both sides: the bill total on one and the cash paid on it on the other.
+ *
+ * `balance` / `balanceSide` is the running balance across every party in the
+ * result. `partyBalance` / `partyBalanceSide` is that row's party on its own.
  *
  * @param {Partial<LedgerRow> & { paymentType?: Partial<LedgerPaymentType> }} row
  * @returns {LedgerRow}
@@ -83,16 +112,6 @@ export function normalizeLedgerRow(row = {}) {
   const entryType = String(row?.type || '').trim();
   const totalAmount = toNumber(row?.totalAmount ?? row?.total_amount);
   const rowAmount = toNumber(row?.amount);
-  const fullAmount = totalAmount > 0 ? totalAmount : rowAmount;
-  let debit = toNumber(row?.debit);
-  let credit = toNumber(row?.credit);
-  if (fullAmount > 0) {
-    if (entryType === 'sale' || entryType === 'service' || entryType === 'payment_out') {
-      debit = fullAmount;
-    } else if (entryType === 'purchase' || entryType === 'expense' || entryType === 'payment_in') {
-      credit = fullAmount;
-    }
-  }
 
   return {
     ...row,
@@ -107,9 +126,13 @@ export function normalizeLedgerRow(row = {}) {
     totalAmount,
     paidAmount: toNumber(row?.paidAmount ?? row?.paid_amount),
     amount: rowAmount,
-    debit,
-    credit,
+    debit: toNumber(row?.debit),
+    credit: toNumber(row?.credit),
     runningBalance: toNullableNumber(row?.runningBalance),
+    balance: toNullableNumber(row?.balance),
+    balanceSide: normalizeBalanceSide(row?.balanceSide),
+    partyBalance: toNullableNumber(row?.partyBalance),
+    partyBalanceSide: normalizeBalanceSide(row?.partyBalanceSide),
     paymentType: {
       method: String(paymentTypeRaw?.method || paymentTypeRaw?.paymentMethod || '').trim().toLowerCase(),
       label: String(paymentTypeRaw?.label || '').trim(),
@@ -172,6 +195,52 @@ export function formatDrCrBalance(runningBalance, formatMoney) {
 }
 
 /**
+ * Write a balance the backend already split into amount + side, e.g.
+ * "Rs 2,000.00 Cr". The minus sign is dropped; the side carries direction.
+ * A missing balance returns an empty string.
+ *
+ * @param {number | null | undefined} amount
+ * @param {'Dr' | 'Cr' | '' | null | undefined} side
+ * @param {(amount: number) => string} formatMoney
+ * @returns {string}
+ */
+export function formatSidedBalance(amount, side, formatMoney) {
+  const value = toNullableNumber(amount);
+  if (value === null) return '';
+  const money = formatMoney(Math.abs(value));
+  const normalizedSide = normalizeBalanceSide(side);
+  return normalizedSide ? `${money} ${normalizedSide}` : money;
+}
+
+/**
+ * Sign used to colour a sided balance: Dr (party owes the shop) is negative,
+ * Cr (shop owes the party) is positive, matching the old runningBalance sign.
+ *
+ * @param {'Dr' | 'Cr' | '' | null | undefined} side
+ * @returns {-1 | 0 | 1}
+ */
+export function balanceSideSign(side) {
+  const normalizedSide = normalizeBalanceSide(side);
+  if (normalizedSide === 'Dr') return -1;
+  if (normalizedSide === 'Cr') return 1;
+  return 0;
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {LedgerTotals | null}
+ */
+function normalizeLedgerTotals(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    debit: toNumber(raw.debit),
+    credit: toNumber(raw.credit),
+    balance: toNullableNumber(raw.balance),
+    balanceSide: normalizeBalanceSide(raw.balanceSide),
+  };
+}
+
+/**
  * Format a ledger statement note for display.
  * Opening-balance system notes are localized when a translator is provided.
  *
@@ -204,5 +273,6 @@ export function normalizeLedgerReportResponse(payload) {
     total: toNumber(objectPayload?.total, items.length),
     limit: toNumber(objectPayload?.limit, items.length || 25),
     offset: toNumber(objectPayload?.offset, 0),
+    totals: normalizeLedgerTotals(objectPayload?.totals),
   };
 }

@@ -20,7 +20,11 @@ function formatStatementDateBoth(value) {
   }
   return { ad: adText, bs: bsText };
 }
-import { formatDrCrBalance } from "../../lib/money/ledger";
+import {
+  balanceSideSign,
+  formatDrCrBalance,
+  formatSidedBalance,
+} from "../../lib/money/ledger";
 
 const STATEMENT_COL_SPAN = 6;
 
@@ -75,7 +79,7 @@ export function StatementParticulars({ row, showParty, hideType = false }) {
 
 function StatementMoney({ value, formatMoney, className = "" }) {
   const amount = Number(value || 0);
-  if (amount > 0) {
+  if (amount !== 0) {
     // Numbers stay on one line, right-clipped inside their own cell
     // so Debit / Credit / Balance never overlap each other.
     return (
@@ -94,6 +98,72 @@ function StatementMoney({ value, formatMoney, className = "" }) {
     <span className={`block w-full text-center tabular-nums ${className}`}>
       -
     </span>
+  );
+}
+
+/**
+ * Running balance across every party (balance + balanceSide), e.g.
+ * "Rs 2,000.00 Cr". When the list mixes parties, that row's own party
+ * balance sits under it as a small grey line.
+ */
+function StatementBalance({ row, showParty, formatMoney, align = "right" }) {
+  const text = formatSidedBalance(row.balance, row.balanceSide, formatMoney);
+  const partyText =
+    showParty && row.partyBalance !== null && row.partyBalance !== undefined
+      ? formatSidedBalance(row.partyBalance, row.partyBalanceSide, formatMoney)
+      : "";
+  const alignClass = align === "right" ? "text-right" : "";
+  return (
+    <>
+      <span
+        className={`block w-full max-w-full truncate whitespace-nowrap tabular-nums ${alignClass}`}
+        title={text}
+      >
+        {text}
+      </span>
+      {partyText ? (
+        <span
+          className={`block w-full max-w-full truncate whitespace-nowrap text-[11px] font-normal tabular-nums text-secondary-500 ${alignClass}`}
+          title={partyText}
+          data-testid="ledger-party-balance"
+        >
+          {partyText}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * Bottom row of the statement table: totals over every row matching the
+ * filters (from the API), not only the rows on this page.
+ */
+function StatementTotalsRow({ t, totals, formatMoney, getBalanceToneClass }) {
+  if (!totals) return null;
+  return (
+    <tfoot>
+      <tr
+        className="border-t-2 border-secondary-200 font-semibold text-ink"
+        data-testid="ledger-totals-row"
+      >
+        <td className="py-2 pr-2" colSpan={STATEMENT_COL_SPAN - 3}>
+          {t("common.total")}
+        </td>
+        <td className="party-statement-col-money py-2 pl-2 text-right text-rose-700">
+          <StatementMoney value={totals.debit} formatMoney={formatMoney} />
+        </td>
+        <td className="party-statement-col-money py-2 pl-2 text-right text-emerald-700">
+          <StatementMoney value={totals.credit} formatMoney={formatMoney} />
+        </td>
+        <td
+          className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(balanceSideSign(totals.balanceSide))}`}
+        >
+          <span className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums">
+            {formatSidedBalance(totals.balance, totals.balanceSide, formatMoney)}
+          </span>
+        </td>
+      </tr>
+    </tfoot>
   );
 }
 
@@ -194,14 +264,13 @@ function StatementTableRow({
         <StatementMoney value={row.credit} formatMoney={formatMoney} />
       </td>
       <td
-        className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(row.runningBalance)}`}
+        className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(balanceSideSign(row.balanceSide))}`}
       >
-        <span
-          className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums"
-          title={formatDrCrBalance(row.runningBalance, formatMoney)}
-        >
-          {formatDrCrBalance(row.runningBalance, formatMoney)}
-        </span>
+        <StatementBalance
+          row={row}
+          showParty={showParty}
+          formatMoney={formatMoney}
+        />
       </td>
     </tr>
   );
@@ -221,6 +290,7 @@ export function PartyStatementPrintSheet({
   statementRows,
   showParty,
   getBalanceToneClass,
+  totals = null,
 }) {
   return (
     <div className="hidden print:block">
@@ -304,6 +374,14 @@ export function PartyStatementPrintSheet({
                 ))
               )}
             </tbody>
+            {statementRows.length > 0 ? (
+              <StatementTotalsRow
+                t={t}
+                totals={totals}
+                formatMoney={formatMoney}
+                getBalanceToneClass={getBalanceToneClass}
+              />
+            ) : null}
           </table>
         </div>
         <div className="border-t border-secondary-200 bg-mist px-4 py-3 sm:px-5">
@@ -401,11 +479,13 @@ function StatementMobileCard({
         <div className="min-w-0 text-right">
           <dt className="text-secondary-400">{t("ledger.balance")}</dt>
           <dd
-            className={`mt-0.5 font-semibold ${getBalanceToneClass(row.runningBalance)}`}
+            className={`mt-0.5 font-semibold ${getBalanceToneClass(balanceSideSign(row.balanceSide))}`}
           >
-            <span className="inline-block whitespace-nowrap tabular-nums">
-              {formatDrCrBalance(row.runningBalance, formatMoney)}
-            </span>
+            <StatementBalance
+              row={row}
+              showParty={showParty}
+              formatMoney={formatMoney}
+            />
           </dd>
         </div>
       </dl>
@@ -422,7 +502,9 @@ export function PartyStatementEntries({
   isBusy,
   onToggleSort,
   SortIcon,
+  totals = null,
 }) {
+  const showTotals = Boolean(totals) && statementRows.length > 0;
   const empty = (
     <p className="py-6 text-center text-sm text-secondary-400">
       {isBusy ? t("common.loading") : t("ledger.noTransactions")}
@@ -454,6 +536,41 @@ export function PartyStatementEntries({
                 getBalanceToneClass={getBalanceToneClass}
               />
             ))}
+        {showTotals ? (
+          <div className="py-3" data-testid="ledger-totals-mobile">
+            <p className="text-sm font-semibold text-ink">
+              {t("common.total")}
+            </p>
+            <dl className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+              <div className="min-w-0">
+                <dt className="text-secondary-400">{t("ledger.debit")}</dt>
+                <dd className="mt-0.5 font-semibold text-rose-700">
+                  <StatementMoney value={totals.debit} formatMoney={formatMoney} />
+                </dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-secondary-400">{t("ledger.credit")}</dt>
+                <dd className="mt-0.5 font-semibold text-emerald-700">
+                  <StatementMoney value={totals.credit} formatMoney={formatMoney} />
+                </dd>
+              </div>
+              <div className="min-w-0 text-right">
+                <dt className="text-secondary-400">{t("ledger.balance")}</dt>
+                <dd
+                  className={`mt-0.5 font-semibold ${getBalanceToneClass(balanceSideSign(totals.balanceSide))}`}
+                >
+                  <span className="inline-block whitespace-nowrap tabular-nums">
+                    {formatSidedBalance(
+                      totals.balance,
+                      totals.balanceSide,
+                      formatMoney,
+                    )}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+          </div>
+        ) : null}
       </div>
 
       <div className="hidden overflow-x-auto md:block">
@@ -487,6 +604,14 @@ export function PartyStatementEntries({
               ))
             )}
           </tbody>
+          {showTotals ? (
+            <StatementTotalsRow
+              t={t}
+              totals={totals}
+              formatMoney={formatMoney}
+              getBalanceToneClass={getBalanceToneClass}
+            />
+          ) : null}
         </table>
       </div>
     </>
