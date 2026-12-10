@@ -211,7 +211,7 @@ export function MoneyOnHandChart({
           <BarChart
             data={data}
             layout="vertical"
-            margin={{ top: 4, right: showTipLabels ? 72 : 12, left: 0, bottom: 4 }}
+            margin={{ top: 4, right: showTipLabels ? 72 : 12, left: 24, bottom: 4 }}
             barCategoryGap="28%"
           >
             <CartesianGrid stroke={GRID} horizontal={false} />
@@ -252,10 +252,23 @@ export function MoneyOnHandChart({
               {showTipLabels ? (
                 <LabelList
                   dataKey="closing"
-                  position="right"
-                  offset={8}
-                  style={{ fontSize: 11, fill: AXIS_TEXT, fontWeight: 600 }}
-                  formatter={compactAmount(symbol)}
+                  /* A negative bar grows leftwards, so a label pinned to the
+                     right of it lands on the axis text. Each label sits on the
+                     side its own bar points to instead. */
+                  content={({ x, y, width, height, value }) => {
+                    const negative = value < 0;
+                    return (
+                      <text
+                        x={negative ? x - 8 : x + width + 8}
+                        y={y + height / 2}
+                        dy="0.35em"
+                        textAnchor={negative ? 'end' : 'start'}
+                        style={{ fontSize: 11, fill: AXIS_TEXT, fontWeight: 600 }}
+                      >
+                        {compactAmount(symbol)(value)}
+                      </text>
+                    );
+                  }}
                 />
               ) : null}
             </Bar>
