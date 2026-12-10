@@ -5,10 +5,17 @@
 // "Sell online" in Settings. Shops that sell only at the counter never see
 // these fields, and their item payload stays exactly as it was.
 
+import { mediaToFields, readProductMedia } from "./mediaTools.js";
+
 export const MAX_PRODUCT_IMAGES = 8;
 export const MAX_VARIANT_OPTIONS = 3;
 export const DESCRIPTION_MAX = 5000;
 export const VARIANT_TEXT_MAX = 40;
+export const SPECS_MAX = 30;
+export const SPEC_NAME_MAX = 60;
+export const SPEC_VALUE_MAX = 200;
+export const TAGS_MAX = 20;
+export const TAG_MAX = 40;
 
 /** Whether this business has switched on "Sell online" in Settings. */
 export function isOnlineSellingEnabled(settings) {
@@ -20,10 +27,13 @@ export function makeEmptyOnline() {
     showOnline: false,
     onlinePrice: "",
     description: "",
-    images: [],
+    // Photos and videos in gallery order: [{ type, url, posterUrl }].
+    media: [],
     slug: "",
     onlineStockBuffer: "0",
     weightGrams: "",
+    specifications: [],
+    tags: [],
   };
 }
 
@@ -54,11 +64,76 @@ export function productToOnline(product = {}) {
     showOnline: product?.showOnline === true,
     onlinePrice: numberText(product?.onlinePrice),
     description: String(product?.description || ""),
-    images: readProductImages(product),
+    media: readProductMedia(product),
     slug: String(product?.slug || ""),
     onlineStockBuffer: numberText(product?.onlineStockBuffer, "0"),
     weightGrams: numberText(product?.weightGrams),
+    specifications: readSpecifications(product?.specifications),
+    tags: readTags(product?.tags),
   };
+}
+
+// ── Specifications and tags ───────────────────────────────────────────
+// Specifications are { name, value } rows (Fabric: Cotton, RAM: 8 GB) and
+// tags are short words (summer, kurti). They let one form describe any kind
+// of product without a column for every possible detail.
+
+let specSeed = 0;
+export function makeSpecRow(name = "", value = "") {
+  specSeed += 1;
+  return { key: `spec-row-${specSeed}`, name, value };
+}
+
+/** Saved specifications as editable rows. */
+export function readSpecifications(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((entry) => entry && String(entry.name ?? "").trim())
+    .map((entry) => makeSpecRow(String(entry.name).trim(), String(entry.value ?? "").trim()));
+}
+
+/** Saved tags, trimmed, without blanks. */
+export function readTags(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((entry) => typeof entry === "string" && entry.trim())
+    .map((entry) => entry.trim());
+}
+
+/**
+ * Rows ready to send: blank rows dropped, text trimmed, a name kept once.
+ * Returns { specifications, error } where error is an i18n key under
+ * inventory.specs.errors ("" when fine).
+ */
+export function cleanSpecifications(rows = []) {
+  const specifications = [];
+  const seen = new Set();
+  for (const row of rows) {
+    const name = String(row?.name ?? "").trim().slice(0, SPEC_NAME_MAX);
+    const value = String(row?.value ?? "").trim().slice(0, SPEC_VALUE_MAX);
+    if (!name && !value) continue;
+    if (!name || !value) return { specifications, error: "incomplete" };
+    if (seen.has(name.toLowerCase())) return { specifications, error: "duplicate" };
+    seen.add(name.toLowerCase());
+    specifications.push({ name, value });
+  }
+  if (specifications.length > SPECS_MAX) return { specifications, error: "tooMany" };
+  return { specifications, error: "" };
+}
+
+/**
+ * Adds tags typed as "summer, kurti" to the list: trimmed, spaces squeezed,
+ * repeats (any case) skipped, at most TAGS_MAX.
+ */
+export function addTags(tags = [], text = "") {
+  const next = [...tags];
+  const seen = new Set(next.map((tag) => tag.toLowerCase()));
+  for (const part of String(text).split(",")) {
+    const tag = part.trim().replace(/\s+/g, " ").slice(0, TAG_MAX);
+    if (!tag || seen.has(tag.toLowerCase())) continue;
+    if (next.length >= TAGS_MAX) break;
+    seen.add(tag.toLowerCase());
+    next.push(tag);
+  }
+  return next;
 }
 
 const toWholeNumber = (value, fallback) => {
@@ -98,20 +173,20 @@ export function slugFromName(name) {
 
 /** The online fields for a create or update request. */
 export function buildOnlineFields(online = makeEmptyOnline()) {
-  const images = (Array.isArray(online.images) ? online.images : [])
-    .map(cleanUrl)
-    .filter(Boolean)
-    .slice(0, MAX_PRODUCT_IMAGES);
+  const { images, imageUrl, videos } = mediaToFields(online.media);
   const description = String(online.description || "").trim().slice(0, DESCRIPTION_MAX);
   return {
     showOnline: online.showOnline === true,
     onlinePrice: toPrice(online.onlinePrice),
     description: description || null,
-    images: images.map((url, sortOrder) => ({ url, sortOrder })),
-    imageUrl: images[0] || null,
+    images,
+    imageUrl,
+    videos,
     slug: cleanSlugInput(online.slug, { final: true }) || null,
     onlineStockBuffer: toWholeNumber(online.onlineStockBuffer, 0),
     weightGrams: toWholeNumber(online.weightGrams, null),
+    specifications: cleanSpecifications(online.specifications).specifications,
+    tags: readTags(online.tags).slice(0, TAGS_MAX),
   };
 }
 

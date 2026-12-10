@@ -1751,6 +1751,60 @@ export const api = {
       },
     });
   },
+  // A product photo or short video. Videos are made smaller on the server;
+  // start / end (seconds) keep part of a video and mute takes the sound out.
+  // The text fields go before the file so the server reads them first.
+  uploadMedia: (file, { start, end, mute } = {}) => {
+    const formData = new FormData();
+    if (Number.isFinite(start)) formData.append("start", String(start));
+    if (Number.isFinite(end)) formData.append("end", String(end));
+    if (mute) formData.append("mute", "true");
+    formData.append("file", file);
+
+    return request("/api/uploads/media", {
+      method: "POST",
+      body: formData,
+      headers: {
+        "Content-Type": "",
+      },
+    });
+  },
+  // ── Online store add-on: website orders, store settings and keys ──
+  getOnlineOrders: ({ status = "", search = "", limit = 50, offset = 0 } = {}) => {
+    const query = new URLSearchParams();
+    if (status) query.set("status", status);
+    if (search) query.set("search", search);
+    query.set("limit", String(limit));
+    query.set("offset", String(offset));
+    return request(`/api/online-orders?${query.toString()}`);
+  },
+  getOnlineOrder: (id) => request(`/api/online-orders/${id}`),
+  confirmOnlineOrder: (id) =>
+    request(
+      `/api/online-orders/${id}/confirm`,
+      { method: "POST", body: JSON.stringify({}) },
+      mutationConfig(["sales", "products", "parties"]),
+    ),
+  updateOnlineOrderStatus: (id, data) =>
+    request(
+      `/api/online-orders/${id}/status`,
+      { method: "POST", body: JSON.stringify(data) },
+      mutationConfig(["sales", "parties"]),
+    ),
+  cancelOnlineOrder: (id, reason = "") =>
+    request(
+      `/api/online-orders/${id}/cancel`,
+      { method: "POST", body: JSON.stringify({ reason }) },
+      mutationConfig(["sales", "products", "parties"]),
+    ),
+  getOnlineStoreSettings: () => request("/api/online-store/settings"),
+  updateOnlineStoreSettings: (data) =>
+    request("/api/online-store/settings", { method: "PUT", body: JSON.stringify(data) }),
+  getStoreKeys: () => request("/api/online-store/keys"),
+  createStoreKey: (label = "") =>
+    request("/api/online-store/keys", { method: "POST", body: JSON.stringify({ label }) }),
+  revokeStoreKey: (id) => request(`/api/online-store/keys/${id}`, { method: "DELETE" }),
+
   uploadAttachments: (files) => {
     const formData = new FormData();
     Array.from(files || []).forEach((file) => {

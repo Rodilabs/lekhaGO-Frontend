@@ -21,6 +21,7 @@ import {
   hasRestaurantAddon,
   showServiceChargeSettings,
 } from '../../lib/business/hospitality';
+import { CATALOG_KINDS, readCatalogKind } from '@/lib/inventory/catalogKinds.js';
 import { useI18n } from '../../lib/i18n.jsx';
 import { EMPTY_STAFF_SUMMARY } from '../../lib/business/staff';
 import { getSubscriptionGuard, getSubscriptionStatusState, humanizeKey } from '../../lib/subscription';
@@ -814,6 +815,29 @@ export default function Settings() {
                         />
                       </button>
                     </div>
+                    {form.uiPreferences?.onlineSelling === true ? (
+                      <div className="mt-4 space-y-1 border-t border-secondary-200/80 pt-4 dark:border-slate-700/80">
+                        <label className="label" htmlFor="onlineCatalogKind">
+                          {t('settingsPage.general.onlineCatalogKind')}
+                        </label>
+                        <select
+                          id="onlineCatalogKind"
+                          className="input"
+                          disabled={generalLocked}
+                          value={readCatalogKind(form)}
+                          onChange={(event) => handleUiPreferenceChange('onlineCatalogKind', event.target.value)}
+                        >
+                          {CATALOG_KINDS.map((kind) => (
+                            <option key={kind.id} value={kind.id}>
+                              {t(`settingsPage.general.catalogKinds.${kind.id}`)}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-xs text-secondary-400">
+                          {t('settingsPage.general.onlineCatalogKindHint')}
+                        </p>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="rounded-2xl border border-secondary-200/80 p-4 dark:border-slate-700/80">

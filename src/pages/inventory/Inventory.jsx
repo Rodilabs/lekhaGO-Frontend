@@ -35,7 +35,6 @@ import {
   Barcode,
   ChevronRight,
 } from "lucide-react";
-import ImageCropperModal from "../../components/form/ImageCropperModal.jsx";
 import StatsCard, { STATS_GRID_CLASS } from "../../components/ui/StatsCard.jsx";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.jsx";
 import ActionMenu from "../../components/ui/ActionMenu.jsx";
@@ -53,15 +52,28 @@ import {
   resolveNewItemCode,
 } from "../../lib/inventory/itemCode.js";
 import RecipeEditor from "../../components/inventory/RecipeEditor.jsx";
-import ProductPhotosField from "../../components/inventory/ProductPhotosField.jsx";
+import ProductMediaField from "../../components/inventory/ProductMediaField.jsx";
+import ProductPhotoEditor from "../../components/inventory/ProductPhotoEditor.jsx";
+import ProductVideoDialog from "../../components/inventory/ProductVideoDialog.jsx";
+import Stepper from "../../components/ui/Stepper.jsx";
+import Switch from "../../components/ui/Switch.jsx";
+import {
+  MAX_PRODUCT_MEDIA,
+  MAX_PRODUCT_VIDEOS,
+  checkPhotoFile,
+  isVideoFile,
+} from "../../lib/inventory/mediaTools.js";
 import OnlineStoreSection from "../../components/inventory/OnlineStoreSection.jsx";
 import VariantsEditor from "../../components/inventory/VariantsEditor.jsx";
+import ProductSpecsSection from "../../components/inventory/ProductSpecsSection.jsx";
+import { CATALOG_KINDS, getCatalogKind, readCatalogKind } from "../../lib/inventory/catalogKinds.js";
 import VariantQuickList from "../../components/inventory/VariantQuickList.jsx";
 import ProductGroupPage from "../../components/inventory/ProductGroupPage.jsx";
 import { readVariants } from "../../lib/inventory/variantGroup.js";
 import {
-  MAX_PRODUCT_IMAGES,
   buildOnlineFields,
+  cleanSpecifications,
+  SPECS_MAX,
   isOnlineSellingEnabled,
   makeEmptyOnline,
   makeVariantRow,
@@ -236,6 +248,10 @@ export default function Inventory() {
   // "Sell online" in Settings. Off for every shop until it is switched on;
   // while off, the item form and what it sends stay exactly as before.
   const onlineSelling = isOnlineSellingEnabled(businessSettings);
+  // What the shop sells online (clothes, phones, ...) picks the suggested
+  // variant options and specifications in the item form. One item can pick
+  // another type (a phone shop adding covers), only for the suggestions.
+  const shopCatalogKindId = readCatalogKind(businessSettings);
   const canManageInventory = canManageFeature("inventory");
   const canViewPurchasePrice = canViewFeature("purchasePrice");
   const canManagePurchasePrice = canManageFeature("purchasePrice");
@@ -424,9 +440,19 @@ export default function Inventory() {
   const [form, setForm] = useState(makeEmptyItem());
   const [saving, setSaving] = useState(false);
   const [imageUploading, setImageUploading] = useState(false);
-  const [cropperImageSrc, setCropperImageSrc] = useState(null);
+  // The photo being edited ({ source: File | url, index }) and the video
+  // being checked before upload.
+  const [photoEditor, setPhotoEditor] = useState(null);
+  const [videoDraft, setVideoDraft] = useState(null);
+  const [mediaUploadError, setMediaUploadError] = useState("");
+  // Which step of the item form is open.
+  const [formStep, setFormStep] = useState("basics");
+  const itemFormRef = useRef(null);
+  const invalidJumpRef = useRef(false);
+  const [itemKindId, setItemKindId] = useState("");
   // Online store fields and variant groups (only used with "Sell online").
   const [online, setOnline] = useState(makeEmptyOnline);
+  const [specsError, setSpecsError] = useState("");
   const [itemMode, setItemMode] = useState("single"); // 'single' | 'group'
   const [variantNames, setVariantNames] = useState([""]);
   const [variantRows, setVariantRows] = useState([]);
@@ -439,6 +465,7 @@ export default function Inventory() {
   const savedVariantOptions = useRef(null);
   const [editingOnlineAvailable, setEditingOnlineAvailable] = useState(undefined);
   const isGroupForm = itemMode === "group";
+  const catalogKind = getCatalogKind(itemKindId || shopCatalogKindId);
 
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -621,7 +648,6 @@ export default function Inventory() {
       fetchStats();
     }
   }, [businessId, fetchStats]);
-  const [isCropperOpen, setIsCropperOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   // The code we filled in. If the person types their own, we do not replace it.
   const suggestedItemCode = useRef("");
@@ -942,67 +968,170 @@ export default function Inventory() {
     });
   };
 
-  const handleImageUpload = (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  // ── Photos and videos ───────────────────────────────────────────
+  // Shops that sell online keep a list (online.media); other shops keep the
+  // one product photo (form.imageUrl), shown through the same field.
+  const formMedia = onlineSelling
+    ? online.media
+    : form.imageUrl
+      ? [{ type: "image", url: form.imageUrl, posterUrl: null }]
+      : [];
 
-    if (!file.type.startsWith("image/")) {
-      setStatus({ type: "error", message: "Only image files are allowed." });
+  const updateFormMedia = (change) => {
+    if (onlineSelling) {
+      setOnline((previous) => ({ ...previous, media: change(previous.media) }));
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      setStatus({
-        type: "error",
-        message: "Image size must be less than 10MB.",
-      });
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      setCropperImageSrc(reader.result);
-      setIsCropperOpen(true);
-    };
-    reader.readAsDataURL(file);
-
-    // Clear input value to allow uploading the same file again
-    event.target.value = "";
+    setForm((previous) => {
+      const current = previous.imageUrl
+        ? [{ type: "image", url: previous.imageUrl, posterUrl: null }]
+        : [];
+      const first = change(current).find((entry) => entry.type === "image");
+      return { ...previous, imageUrl: first?.url || "" };
+    });
   };
 
-  const handleCropComplete = async (croppedFile) => {
-    setIsCropperOpen(false);
-    setImageUploading(true);
-    setStatus({ type: "info", message: "" });
-    try {
-      const response = await api.uploadAttachment(croppedFile);
-      if (response && response.url) {
-        if (onlineSelling) {
-          setOnline((prev) => ({
-            ...prev,
-            images: [...prev.images.filter((url) => url !== response.url), response.url]
-              .slice(0, MAX_PRODUCT_IMAGES),
-          }));
-        } else {
-          setForm((prev) => ({ ...prev, imageUrl: response.url }));
-        }
-        setStatus({ type: "success", message: "Image uploaded successfully." });
-      } else {
-        throw new Error("No URL returned from server.");
+  const showMediaError = (key, values) => {
+    setStatus({ type: "error", message: t(`inventory.media.errors.${key}`, values) });
+  };
+
+  const handlePickMedia = (file) => {
+    setMediaUploadError("");
+    if (isVideoFile(file)) {
+      if (!onlineSelling) return showMediaError("videoOnline");
+      if (formMedia.length >= MAX_PRODUCT_MEDIA) return showMediaError("tooMany");
+      if (formMedia.filter((entry) => entry.type === "video").length >= MAX_PRODUCT_VIDEOS) {
+        return showMediaError("tooManyVideos");
       }
-    } catch (err) {
-      console.error("Failed to upload image", err);
-      setStatus({
-        type: "error",
-        message: err.message || "Failed to upload image.",
+      setVideoDraft(file);
+      return undefined;
+    }
+    const problem = checkPhotoFile(file);
+    if (problem) return showMediaError(problem);
+    if (onlineSelling && formMedia.length >= MAX_PRODUCT_MEDIA) return showMediaError("tooMany");
+    setPhotoEditor({ source: file, index: null });
+    return undefined;
+  };
+
+  const handleEditPhoto = (index) => {
+    const entry = formMedia[index];
+    if (entry?.type !== "image") return;
+    setMediaUploadError("");
+    setPhotoEditor({ source: entry.url, index, url: entry.url });
+  };
+
+  // The edited photo is uploaded, then replaces the one edited or is added.
+  const handlePhotoEdited = async (file) => {
+    const target = photoEditor;
+    setImageUploading(true);
+    setMediaUploadError("");
+    try {
+      const response = await api.uploadAttachment(file);
+      const url = response?.url;
+      if (!url) throw new Error(t("inventory.media.errors.uploadFailed"));
+      const entry = { type: "image", url, posterUrl: null };
+      updateFormMedia((media) => {
+        if (!onlineSelling) return [entry];
+        const at = target?.url ? media.findIndex((item) => item.url === target.url) : -1;
+        if (at >= 0) return media.map((item, index) => (index === at ? entry : item));
+        return [...media.filter((item) => item.url !== url), entry].slice(0, MAX_PRODUCT_MEDIA);
       });
+      setPhotoEditor(null);
+      setStatus({ type: "success", message: t("inventory.media.photoSaved") });
+    } catch (err) {
+      console.error("Failed to upload photo", err);
+      setMediaUploadError(err?.message || t("inventory.media.errors.uploadFailed"));
     } finally {
       setImageUploading(false);
     }
   };
 
-  const handleRemoveImage = () => {
-    setForm((prev) => ({ ...prev, imageUrl: "" }));
+  // The server cuts and shrinks the video. A still taken in the browser is
+  // the cover when the server could not make one.
+  const handleVideoChosen = async ({ file, start, end, mute, cover }) => {
+    setImageUploading(true);
+    setMediaUploadError("");
+    try {
+      const response = await api.uploadMedia(file, { start, end, mute });
+      const url = response?.url;
+      if (!url) throw new Error(t("inventory.media.errors.uploadFailed"));
+      let posterUrl = response.posterUrl || null;
+      if (!posterUrl && cover) {
+        const still = await api.uploadAttachment(cover).catch(() => null);
+        posterUrl = still?.url || null;
+      }
+      updateFormMedia((media) =>
+        [...media.filter((item) => item.url !== url), { type: "video", url, posterUrl }]
+          .slice(0, MAX_PRODUCT_MEDIA),
+      );
+      setVideoDraft(null);
+      const edited = start !== undefined || end !== undefined || mute;
+      setStatus({
+        type: "success",
+        message: t(
+          response.compressed === false && edited
+            ? "inventory.media.videoNotCut"
+            : "inventory.media.videoSaved",
+        ),
+      });
+    } catch (err) {
+      console.error("Failed to upload video", err);
+      setMediaUploadError(err?.message || t("inventory.media.errors.uploadFailed"));
+    } finally {
+      setImageUploading(false);
+    }
   };
+
+  // ── Item form steps ─────────────────────────────────────────────────
+  const formSteps = [
+    { id: "basics", title: t("inventory.steps.basics"), hint: t("inventory.steps.basicsHint") },
+    { id: "pricing", title: t("inventory.steps.pricing"), hint: t("inventory.steps.pricingHint") },
+    ...(isGroupForm
+      ? [{
+          id: "variants",
+          title: t("inventory.steps.variants"),
+          hint: t("inventory.steps.variantsHint"),
+          error: Boolean(variantFormError || Object.keys(variantRowErrors).length),
+        }]
+      : []),
+    ...(onlineSelling
+      ? [{
+          id: "online",
+          title: t("inventory.steps.online"),
+          hint: t("inventory.steps.onlineHint"),
+          error: Boolean(specsError),
+        }]
+      : []),
+  ];
+  const activeStep = formSteps.some((step) => step.id === formStep) ? formStep : "basics";
+  const stepIndex = formSteps.findIndex((step) => step.id === activeStep);
+  const isLastStep = stepIndex === formSteps.length - 1;
+
+  const goToStep = (stepId) => {
+    setFormStep(stepId);
+    const scroller = itemFormRef.current?.closest(".overflow-y-auto");
+    if (scroller) scroller.scrollTop = 0;
+  };
+
+  // A field the browser will not accept (an empty name, a negative number)
+  // may be on a closed step. Open that step and point at the field.
+  useEffect(() => {
+    const formElement = itemFormRef.current;
+    if (!isOpen || !formElement) return undefined;
+    const onInvalid = (event) => {
+      const field = event.target;
+      const stepId = field?.closest?.("[data-step]")?.dataset?.step;
+      if (!stepId || invalidJumpRef.current) return;
+      invalidJumpRef.current = true;
+      setFormStep(stepId);
+      window.setTimeout(() => {
+        invalidJumpRef.current = false;
+        field.reportValidity?.();
+      }, 80);
+    };
+    formElement.addEventListener("invalid", onInvalid, true);
+    return () => formElement.removeEventListener("invalid", onInvalid, true);
+  }, [isOpen]);
 
   const handlePrimaryUnitChange = (event) => {
     const { value } = event.target;
@@ -1101,6 +1230,12 @@ export default function Inventory() {
 
   const resetOnlineState = () => {
     setOnline(makeEmptyOnline());
+    setSpecsError("");
+    setFormStep("basics");
+    setItemKindId("");
+    setPhotoEditor(null);
+    setVideoDraft(null);
+    setMediaUploadError("");
     setItemMode("single");
     setVariantNames([""]);
     setVariantRows([]);
@@ -1389,6 +1524,15 @@ export default function Inventory() {
       });
       return;
     }
+    if (onlineSelling) {
+      const specsCheck = cleanSpecifications(online.specifications);
+      setSpecsError(specsCheck.error);
+      if (specsCheck.error) {
+        setStatus({ type: "error", message: t(`inventory.specs.errors.${specsCheck.error}`, { max: SPECS_MAX }) });
+        goToStep("online");
+        return;
+      }
+    }
     if (isGroupForm) {
       await handleGroupSubmit();
       return;
@@ -1414,6 +1558,7 @@ export default function Inventory() {
         );
         if (Object.values(options).some((value) => !value)) {
           setStatus({ type: "error", message: t("inventory.variants.errors.missingValue") });
+          goToStep("basics");
           setSaving(false);
           return;
         }
@@ -1564,6 +1709,7 @@ export default function Inventory() {
         check.formError ? t(`inventory.variants.errors.${check.formError}`) : "",
       );
       setStatus({ type: "error", message: t("inventory.variants.errors.fixRows") });
+      goToStep("variants");
       return;
     }
     setVariantRowErrors({});
@@ -2878,736 +3024,762 @@ export default function Inventory() {
             : t("inventory.addNewItem")
         }
         size="wide"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span className="hidden text-xs text-secondary-500 sm:block">
+              {t("inventory.steps.stepOf", { step: stepIndex + 1, total: formSteps.length })}
+            </span>
+            <div className="flex flex-1 flex-wrap justify-end gap-2 sm:flex-none">
+              {stepIndex > 0 ? (
+                <button
+                  id="inventory-item-back"
+                  className="btn-secondary"
+                  type="button"
+                  onClick={() => goToStep(formSteps[stepIndex - 1].id)}
+                >
+                  {t("inventory.steps.back")}
+                </button>
+              ) : (
+                <button
+                  id="inventory-item-close"
+                  className="btn-secondary"
+                  type="button"
+                  onClick={closeDialog}
+                >
+                  {t("common.close")}
+                </button>
+              )}
+              {!isLastStep ? (
+                <button
+                  id="inventory-item-next"
+                  className={editingId ? "btn-secondary" : "btn-primary"}
+                  type="button"
+                  onClick={() => goToStep(formSteps[stepIndex + 1].id)}
+                >
+                  {t("inventory.steps.next")}
+                </button>
+              ) : null}
+              <button
+                id="inventory-item-save"
+                form="inventory-item-form"
+                className={isLastStep || editingId ? "btn-primary" : "btn-secondary"}
+                type="submit"
+                disabled={saving || imageUploading}
+              >
+                {saving
+                  ? t("common.loading")
+                  : editingId
+                    ? t("common.update")
+                    : isGroupForm
+                      ? t("inventory.variants.saveGroup")
+                      : t("inventory.addItem")}
+              </button>
+            </div>
+          </div>
+        }
       >
         <form
+          ref={itemFormRef}
           id="inventory-item-form"
           className="space-y-5"
           onSubmit={handleSubmit}
         >
-          {onlineSelling && !editingId ? (
-            <div
-              role="radiogroup"
-              aria-label={t("inventory.variants.typeLabel")}
-              className="grid gap-2 sm:grid-cols-2"
-            >
-              {[
-                { mode: "single", title: t("inventory.variants.typeSingle"), hint: t("inventory.variants.typeSingleHint") },
-                { mode: "group", title: t("inventory.variants.typeGroup"), hint: t("inventory.variants.typeGroupHint") },
-              ].map((option) => (
-                <button
-                  key={option.mode}
-                  id={`inventory-item-type-${option.mode}`}
-                  type="button"
-                  role="radio"
-                  aria-checked={itemMode === option.mode}
-                  onClick={() => changeItemMode(option.mode)}
-                  className={`rounded-2xl border px-4 py-3 text-left transition ${
-                    itemMode === option.mode
-                      ? "border-primary bg-primary/10 ring-1 ring-primary/40"
-                      : "border-secondary-200 hover:border-primary/60 dark:border-slate-800"
-                  }`}
-                >
-                  <span className="block text-sm font-semibold text-ink">{option.title}</span>
-                  <span className="mt-0.5 block text-xs text-secondary-500">{option.hint}</span>
-                </button>
-              ))}
-            </div>
+          <div className="sticky -top-4 z-20 -mx-4 -mt-4 border-b border-secondary-200/70 bg-white/95 px-4 py-3 backdrop-blur md:-top-5 md:-mx-5 md:-mt-5 md:px-5 dark:border-slate-800">
+            <Stepper
+              steps={formSteps}
+              current={activeStep}
+              onSelect={goToStep}
+              label={t("inventory.steps.label")}
+            />
+          </div>
+
+          {status.type === "error" && status.message ? (
+            <Notice title={status.message} tone="error" />
           ) : null}
-          {editingId && isGroupForm ? (
-            <p className="rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-ink-light">
-              {t("inventory.variants.editingGroup")}
-            </p>
-          ) : null}
-          <FormSectionCard
-            title={t("inventory.basicInfo")}
-            hint={t("inventory.help")}
-          >
-            <div className="space-y-4">
-              <div className="flex flex-col gap-4 md:flex-row md:items-start">
-                {/* Image Upload Zone */}
-                <div className="w-full md:w-1/3">
-                  {onlineSelling ? (
-                    <ProductPhotosField
-                      images={online.images}
-                      onChange={(images) => setOnline((previous) => ({ ...previous, images }))}
-                      onAdd={() => document.getElementById("inventory-image-input")?.click()}
-                      onPreview={(url) => setPreviewImage(url)}
-                      uploading={imageUploading}
-                    />
-                  ) : (
-                  <>
-                  <label className="label mb-1.5 block">Product Image</label>
-                  {form.imageUrl ? (
-                    <div className="relative group rounded-2xl overflow-hidden border border-secondary-200 dark:border-slate-800 aspect-square w-full bg-mist flex items-center justify-center">
-                      <img
-                        src={form.imageUrl}
-                        alt="Product"
-                        className="object-cover w-full h-full cursor-zoom-in"
-                        onClick={() => setPreviewImage(form.imageUrl)}
-                      />
-                      <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
-                        <button
-                          type="button"
-                          className="bg-white/90 hover:bg-white text-ink hover:text-ink text-xs font-semibold px-3 py-1.5 rounded-full shadow-sm transition"
-                          onClick={() =>
-                            document
-                              .getElementById("inventory-image-input")
-                              .click()
-                          }
-                        >
-                          Change
-                        </button>
-                        <button
-                          type="button"
-                          className="bg-rose-600/90 hover:bg-rose-600 text-white text-xs font-semibold px-3 py-1.5 rounded-full shadow-sm transition"
-                          onClick={handleRemoveImage}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
+
+          <div data-step="basics" className={activeStep === "basics" ? "space-y-5" : "hidden"}>
+            {onlineSelling ? (
+              <div className="grid gap-4 rounded-2xl border border-secondary-200/80 p-4 dark:border-slate-800 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <p className="label">{t("inventory.variants.typeLabel")}</p>
+                  {!editingId ? (
                     <div
-                      className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-primary-500 rounded-2xl p-4 flex flex-col items-center justify-center text-center cursor-pointer aspect-square bg-mist/50 hover:bg-mist/20 dark:hover:bg-slate-900/40 transition group"
-                      onClick={() =>
-                        document.getElementById("inventory-image-input").click()
-                      }
+                      role="radiogroup"
+                      aria-label={t("inventory.variants.typeLabel")}
+                      className="flex w-full rounded-xl bg-secondary-100 p-1 dark:bg-slate-800"
                     >
-                      {imageUploading ? (
-                        <div className="flex flex-col items-center gap-2">
-                          <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
-                          <span className="text-xs text-secondary-500">
-                            Uploading...
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center gap-2">
-                          <div className="p-3 bg-white dark:bg-slate-800 rounded-full shadow-sm border border-secondary-100 dark:border-slate-700 group-hover:scale-105 transition-transform">
-                            <Plus className="w-5 h-5 text-secondary-500" />
-                          </div>
-                          <span className="text-xs font-semibold text-ink-light dark:text-secondary-300">
-                            Upload image
-                          </span>
-                          <span className="text-[10px] text-secondary-400">
-                            JPG, PNG, WEBP (Max 5MB)
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  </>
-                  )}
-                  <input
-                    id="inventory-image-input"
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handleImageUpload}
-                    disabled={imageUploading}
-                  />
-                </div>
-
-                {/* Name and other primary fields */}
-                <div className="flex-1 space-y-4 min-w-0">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="sm:col-span-2">
-                      <label className="label">{t("inventory.itemName")}</label>
-                      <input
-                        id="inventory-item-name"
-                        className="input mt-1"
-                        name="name"
-                        value={form.name}
-                        onChange={handleFormChange}
-                        placeholder={t("inventory.itemNamePlaceholder")}
-                        required
-                      />
-                    </div>
-
-                    <div>
-                      <label className="label">{t("inventory.brand")}</label>
-                      <input
-                        id="inventory-item-brand"
-                        className="input mt-1"
-                        name="companyName"
-                        value={form.companyName}
-                        onChange={handleFormChange}
-                        placeholder={t("inventory.brandPlaceholder")}
-                      />
-                    </div>
-
-                    {!isGroupForm ? (
-                    <div>
-                      <label className="label">
-                        {t("inventory.itemCode")}
-                        <span className="ml-1 text-[10px] text-secondary-400 font-normal">
-                          (barcode)
-                        </span>
-                      </label>
-                      <div className="mt-1 flex items-center gap-2">
-                        <input
-                          id="inventory-item-code"
-                          data-barcode-input
-                          className="input min-w-0 flex-1"
-                          name="itemCode"
-                          value={form.itemCode}
-                          onChange={handleFormChange}
-                          placeholder={t("inventory.itemCodePlaceholder")}
-                          autoComplete="off"
-                        />
-                        <BarcodeScanButton
-                          label={t("barcode.scanIntoCode")}
-                          title={t("barcode.scanCodeTitle")}
-                          hint={t("barcode.scanCodeHint")}
-                          onDetected={fillScannedItemCode}
-                        />
-                      </div>
-                      {canGenerateCodes ? (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          <button
-                            id="inventory-item-generate-code"
-                            type="button"
-                            className="btn-ghost h-8 gap-1.5 rounded-xl border border-secondary-200 px-3 text-xs font-semibold"
-                            onClick={() => generateItemCode("item")}
-                            disabled={Boolean(generatingCode)}
-                          >
-                            <Barcode size={14} />
-                            {generatingCode === "item"
-                              ? t("barcode.generating")
-                              : t("barcode.generateCode")}
-                          </button>
-                          <button
-                            id="inventory-item-generate-ean13"
-                            type="button"
-                            className="btn-ghost h-8 gap-1.5 rounded-xl border border-secondary-200 px-3 text-xs font-semibold"
-                            onClick={() => generateItemCode("ean13")}
-                            disabled={Boolean(generatingCode)}
-                          >
-                            <Barcode size={14} />
-                            {generatingCode === "ean13"
-                              ? t("barcode.generating")
-                              : t("barcode.generateEan13")}
-                          </button>
-                        </div>
-                      ) : null}
-                      <p className="mt-1 text-xs text-secondary-500">
-                        {t(canGenerateCodes ? "inventory.itemCodeHint" : "inventory.itemCodeHintManual")}
-                      </p>
-                    </div>
-                    ) : null}
-
-                    {showJewelleryFields ? (
-                      <div>
-                        <label className="label">Metal type</label>
-                        <select
-                          id="inventory-metal-type"
-                          className="input mt-1"
-                          name="metalType"
-                          value={form.metalType}
-                          onChange={handleFormChange}
+                      {[
+                        { mode: "single", title: t("inventory.variants.typeSingle") },
+                        { mode: "group", title: t("inventory.variants.typeGroup") },
+                      ].map((option) => (
+                        <button
+                          key={option.mode}
+                          id={`inventory-item-type-${option.mode}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={itemMode === option.mode}
+                          onClick={() => changeItemMode(option.mode)}
+                          className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                            itemMode === option.mode
+                              ? "bg-white text-ink shadow-sm dark:bg-slate-950"
+                              : "text-secondary-500 hover:text-ink"
+                          }`}
                         >
-                          <option value="">Select metal</option>
-                          {METAL_TYPE_OPTIONS.map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ) : null}
-
-                    <div className="sm:col-span-2">
-                      <label className="label">
-                        {t("inventory.itemCategory")}
-                      </label>
-                      <div className="mt-1">
-                        <CategorySearchCreateField
-                          id="inventory-item-category"
-                          inputId="inventory-item-category-search"
-                          clearButtonId="inventory-item-category-clear"
-                          searchClearButtonId="inventory-item-category-search-clear"
-                          createButtonId="inventory-item-category-create"
-                          selectedCategory={selectedCategory}
-                          options={categoryOptions}
-                          onSelect={handleCategorySelect}
-                          onCreated={handleCategoryCreated}
-                          placeholder={t("categories.selectCategory")}
-                          searchPlaceholder={t("categories.searchPlaceholder")}
-                        />
-                      </div>
-                      {categoriesError ? (
-                        <p className="mt-2 text-xs text-rose-600">
-                          {categoriesError}
-                        </p>
-                      ) : categoriesLoading && !selectedCategory ? (
-                        <p className="mt-2 text-xs text-secondary-500">
-                          {t("common.loading")}
-                        </p>
-                      ) : null}
+                          {option.title}
+                        </button>
+                      ))}
                     </div>
-
-                    {variantOptionsDraft ? (
-                      <div className="sm:col-span-2 rounded-xl border border-secondary-200/80 p-3 dark:border-slate-800">
-                        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-secondary-400">
-                          {t("inventory.variants.thisVariant")}
-                        </p>
-                        <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                          {Object.keys(variantOptionsDraft).map((key, index) => (
-                            <div key={key}>
-                              <label className="label" htmlFor={`inventory-variant-option-value-${index}`}>{key}</label>
-                              <input
-                                id={`inventory-variant-option-value-${index}`}
-                                className="input-compact mt-1 w-full"
-                                value={variantOptionsDraft[key] ?? ""}
-                                maxLength={40}
-                                onChange={(event) =>
-                                  setVariantOptionsDraft((previous) => ({
-                                    ...previous,
-                                    [key]: event.target.value,
-                                  }))
-                                }
-                              />
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
+                  ) : (
+                    <p className="text-sm font-semibold text-ink">
+                      {isGroupForm ? t("inventory.variants.typeGroup") : t("inventory.variants.typeSingle")}
+                    </p>
+                  )}
+                  <p className="text-xs text-secondary-500">
+                    {isGroupForm ? t("inventory.variants.typeGroupHint") : t("inventory.variants.typeSingleHint")}
+                  </p>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="label" htmlFor="inventory-product-kind">{t("inventory.productKind.label")}</label>
+                  <select
+                    id="inventory-product-kind"
+                    className="input"
+                    value={itemKindId || shopCatalogKindId}
+                    onChange={(event) => setItemKindId(event.target.value)}
+                  >
+                    {CATALOG_KINDS.map((kind) => (
+                      <option key={kind.id} value={kind.id}>
+                        {t(`settingsPage.general.catalogKinds.${kind.id}`)}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-secondary-500">{t("inventory.productKind.hint")}</p>
                 </div>
               </div>
+            ) : null}
 
-              {!isGroupForm ? (
-              <div className="rounded-2xl border border-secondary-200/70 bg-mist/60 p-3 dark:border-slate-800/70 dark:bg-slate-900/40">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-secondary-400">
-                      {t("inventory.stockLots") || "Stock lots"}
-                    </p>
-                    <p className="mt-1 text-sm text-secondary-700">
-                      {editingId
-                        ? t("inventory.stockLotsEditHint") ||
-                          "Product details stay the same. Stock is tracked in lots below."
-                        : t("inventory.stockLotsCreateHint") ||
-                          "Optional opening lot. Later restock/purchase can add more lots."}
-                    </p>
+            {editingId && isGroupForm ? (
+              <p className="rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-ink-light">
+                {t("inventory.variants.editingGroup")}
+              </p>
+            ) : null}
+            <FormSectionCard
+              title={t("inventory.basicInfo")}
+              hint={t("inventory.help")}
+            >
+              <div className="space-y-4">
+                <div className="flex flex-col gap-4 md:flex-row md:items-start">
+                  <div className="w-full md:w-1/3">
+                    <ProductMediaField
+                      media={formMedia}
+                      onChange={(media) => updateFormMedia(() => media)}
+                      onPickFile={handlePickMedia}
+                      onEditPhoto={handleEditPhoto}
+                      onPreview={(url) => setPreviewImage(url)}
+                      uploading={imageUploading}
+                      allowVideo={onlineSelling}
+                      max={onlineSelling ? MAX_PRODUCT_MEDIA : 1}
+                    />
                   </div>
-                  {editingId ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        className="btn-ghost text-sm"
-                        onClick={() => {
-                          const productId = editingId;
-                          closeDialog();
-                          openDetailDialog(productId, "lots");
-                        }}
+
+                  {/* Name and other primary fields */}
+                  <div className="flex-1 space-y-4 min-w-0">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="sm:col-span-2">
+                        <label className="label">{t("inventory.itemName")}</label>
+                        <input
+                          id="inventory-item-name"
+                          className="input mt-1"
+                          name="name"
+                          value={form.name}
+                          onChange={handleFormChange}
+                          placeholder={t("inventory.itemNamePlaceholder")}
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label className="label">{t("inventory.brand")}</label>
+                        <input
+                          id="inventory-item-brand"
+                          className="input mt-1"
+                          name="companyName"
+                          value={form.companyName}
+                          onChange={handleFormChange}
+                          placeholder={t("inventory.brandPlaceholder")}
+                        />
+                      </div>
+
+                      {!isGroupForm ? (
+                      <div>
+                        <label className="label">
+                          {t("inventory.itemCode")}
+                          <span className="ml-1 text-[10px] text-secondary-400 font-normal">
+                            (barcode)
+                          </span>
+                        </label>
+                        <div className="mt-1 flex items-center gap-2">
+                          <input
+                            id="inventory-item-code"
+                            data-barcode-input
+                            className="input min-w-0 flex-1"
+                            name="itemCode"
+                            value={form.itemCode}
+                            onChange={handleFormChange}
+                            placeholder={t("inventory.itemCodePlaceholder")}
+                            autoComplete="off"
+                          />
+                          <BarcodeScanButton
+                            label={t("barcode.scanIntoCode")}
+                            title={t("barcode.scanCodeTitle")}
+                            hint={t("barcode.scanCodeHint")}
+                            onDetected={fillScannedItemCode}
+                          />
+                        </div>
+                        {canGenerateCodes ? (
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <button
+                              id="inventory-item-generate-code"
+                              type="button"
+                              className="btn-ghost h-8 gap-1.5 rounded-xl border border-secondary-200 px-3 text-xs font-semibold"
+                              onClick={() => generateItemCode("item")}
+                              disabled={Boolean(generatingCode)}
+                            >
+                              <Barcode size={14} />
+                              {generatingCode === "item"
+                                ? t("barcode.generating")
+                                : t("barcode.generateCode")}
+                            </button>
+                            <button
+                              id="inventory-item-generate-ean13"
+                              type="button"
+                              className="btn-ghost h-8 gap-1.5 rounded-xl border border-secondary-200 px-3 text-xs font-semibold"
+                              onClick={() => generateItemCode("ean13")}
+                              disabled={Boolean(generatingCode)}
+                            >
+                              <Barcode size={14} />
+                              {generatingCode === "ean13"
+                                ? t("barcode.generating")
+                                : t("barcode.generateEan13")}
+                            </button>
+                          </div>
+                        ) : null}
+                        <p className="mt-1 text-xs text-secondary-500">
+                          {t(canGenerateCodes ? "inventory.itemCodeHint" : "inventory.itemCodeHintManual")}
+                        </p>
+                      </div>
+                      ) : null}
+
+                      {showJewelleryFields ? (
+                        <div>
+                          <label className="label">Metal type</label>
+                          <select
+                            id="inventory-metal-type"
+                            className="input mt-1"
+                            name="metalType"
+                            value={form.metalType}
+                            onChange={handleFormChange}
+                          >
+                            <option value="">Select metal</option>
+                            {METAL_TYPE_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : null}
+
+                      <div className="sm:col-span-2">
+                        <label className="label">
+                          {t("inventory.itemCategory")}
+                        </label>
+                        <div className="mt-1">
+                          <CategorySearchCreateField
+                            id="inventory-item-category"
+                            inputId="inventory-item-category-search"
+                            clearButtonId="inventory-item-category-clear"
+                            searchClearButtonId="inventory-item-category-search-clear"
+                            createButtonId="inventory-item-category-create"
+                            selectedCategory={selectedCategory}
+                            options={categoryOptions}
+                            onSelect={handleCategorySelect}
+                            onCreated={handleCategoryCreated}
+                            placeholder={t("categories.selectCategory")}
+                            searchPlaceholder={t("categories.searchPlaceholder")}
+                          />
+                        </div>
+                        {categoriesError ? (
+                          <p className="mt-2 text-xs text-rose-600">
+                            {categoriesError}
+                          </p>
+                        ) : categoriesLoading && !selectedCategory ? (
+                          <p className="mt-2 text-xs text-secondary-500">
+                            {t("common.loading")}
+                          </p>
+                        ) : null}
+                      </div>
+
+                      {variantOptionsDraft ? (
+                        <div className="sm:col-span-2 rounded-xl border border-secondary-200/80 p-3 dark:border-slate-800">
+                          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-secondary-400">
+                            {t("inventory.variants.thisVariant")}
+                          </p>
+                          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                            {Object.keys(variantOptionsDraft).map((key, index) => (
+                              <div key={key}>
+                                <label className="label" htmlFor={`inventory-variant-option-value-${index}`}>{key}</label>
+                                <input
+                                  id={`inventory-variant-option-value-${index}`}
+                                  className="input-compact mt-1 w-full"
+                                  value={variantOptionsDraft[key] ?? ""}
+                                  maxLength={40}
+                                  onChange={(event) =>
+                                    setVariantOptionsDraft((previous) => ({
+                                      ...previous,
+                                      [key]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+              </div>
+            </FormSectionCard>
+
+          </div>
+
+          <div data-step="pricing" className={activeStep === "pricing" ? "space-y-5" : "hidden"}>
+            <FormSectionCard>
+              <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
+                <h3 className="sm:col-span-2 text-sm font-bold uppercase tracking-wide text-secondary-700">
+                  {t("inventory.stockDetails")}
+                </h3>
+                <h3 className="sm:col-span-2 text-sm font-bold uppercase tracking-wide text-secondary-700 lg:border-l lg:border-secondary-200 lg:pl-6 dark:border-slate-800">
+                  {t("inventory.otherDetails")}
+                </h3>
+
+                {!isGroupForm ? (
+                <div>
+                  <label className="label">{t("inventory.openingStock")}</label>
+                  <input
+                    id="inventory-opening-stock"
+                    className="input-compact mt-1 w-full"
+                    name="openingStock"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={form.openingStock}
+                    onChange={handleFormChange}
+                  />
+                </div>
+                ) : null}
+                <div>
+                  <label className="label">
+                    {t("inventory.measuringUnit")}
+                  </label>
+                  <select
+                    id="inventory-measuring-unit"
+                    className="input-compact mt-1 w-full"
+                    value={primaryUnitSelectValue}
+                    onChange={handlePrimaryUnitChange}
+                  >
+                    <option value="">
+                      {t("unitsManagement.selectPrimary")}
+                    </option>
+                    {primaryUnitChoices.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <UnitQuickCreate
+                    idPrefix="inventory-primary-unit-new"
+                    onCreated={(unit) => handleUnitCreated(unit, "primary")}
+                  />
+                  {unitsError ? (
+                    <p className="mt-2 text-xs text-rose-600">{unitsError}</p>
+                  ) : null}
+                  {!unitsError && unitsLoading ? (
+                    <p className="mt-2 text-xs text-secondary-500">
+                      {t("common.loading")}
+                    </p>
+                  ) : null}
+                  {!unitsError && !unitsLoading && unitOptions.length === 0 ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-secondary-500">
+                      <span>{t("unitsManagement.manageHint")}</span>
+                      <Link
+                        className="font-semibold text-emerald-600 hover:text-emerald-700"
+                        to={buildSettingsTabPath(UNITS_SETTINGS_TAB)}
                       >
-                        <Layers size={14} className="mr-1.5 inline" />
-                        {t("inventory.manageLots") || "Manage lots"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-ghost text-sm"
-                        onClick={() => {
-                          const productId = editingId;
-                          closeDialog();
-                          openRestockDialog(productId);
-                        }}
-                      >
-                        <Plus size={14} className="mr-1.5 inline" />
-                        {t("inventory.restockAdd") || "Add stock"}
-                      </button>
+                        {t("unitsManagement.manageCta")}
+                      </Link>
                     </div>
                   ) : null}
                 </div>
-
-                {!editingId ? (
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="label">
-                        {t("inventory.expiryDateOptional") ||
-                          "Expiry Date (Optional)"}
-                      </label>
-                      <div className="mt-1">
-                        <FlexibleDateInput
-                          id="inventory-expiry-date"
-                          name="expiryDate"
-                          value={form.expiryDate}
-                          onChange={handleFormChange}
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="label" htmlFor="inventory-batch-number">
-                        {t("inventory.batchNumber") || "Batch No."}
-                      </label>
-                      <input
-                        id="inventory-batch-number"
-                        name="batchNumber"
-                        className="input-compact mt-1 h-11 w-full"
-                        value={form.batchNumber}
-                        onChange={handleFormChange}
-                        placeholder={
-                          t("inventory.batchNumberPlaceholder") || "Eg. LOT-A12"
-                        }
-                      />
-                      <p className="mt-1 text-xs text-secondary-500">
-                        {t("inventory.batchOpeningStockHint") ||
-                          `This opening lot holds the full opening stock (${form.openingStock || 0}).`}
-                      </p>
-                    </div>
-                  </div>
-                ) : null}
-
-                {editingId && (
-                  <div className="mt-4 space-y-2">
-                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-secondary-400">
-                      {t("inventory.existingLots") || "Existing open lots"}
-                    </p>
-                    {editBatches.length > 0 ? (
-                      editBatches.map((batch, batchIndex) => {
-                        const batchExpiry =
-                          toDateInputValue(batch.expiryDate) || "";
-                        return (
-                          <div
-                            key={batch.id || `batch-${batchIndex}`}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-secondary-200/80 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950/50"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-medium text-ink-light">
-                                {batch.batchNumber
-                                  ? `${t("inventory.batchNumber") || "Batch"}: ${batch.batchNumber}`
-                                  : t("inventory.noBatchNumber") ||
-                                    "No batch no."}
-                              </div>
-                              <div
-                                className={
-                                  batchExpiry
-                                    ? getExpiryDateColorClass(batchExpiry)
-                                    : "text-secondary-500"
-                                }
-                              >
-                                {batchExpiry
-                                  ? formatDateBoth(batchExpiry)
-                                  : t("inventory.noExpiry") || "No expiry"}
-                              </div>
-                            </div>
-                            <span className="font-semibold text-ink-light">
-                              {formatQuantity(batch.quantityOnHand || 0)}
-                              {form.primaryUnit ? ` ${form.primaryUnit}` : ""}
-                            </span>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <p className="text-xs text-secondary-500">
-                        {t("inventory.noBatches") || "No open lots yet."}
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-              ) : null}
-            </div>
-          </FormSectionCard>
-
-          <FormSectionCard>
-            <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
-              <h3 className="sm:col-span-2 text-sm font-bold uppercase tracking-wide text-secondary-700">
-                {t("inventory.stockDetails")}
-              </h3>
-              <h3 className="sm:col-span-2 text-sm font-bold uppercase tracking-wide text-secondary-700 lg:border-l lg:border-secondary-200 lg:pl-6 dark:border-slate-800">
-                {t("inventory.otherDetails")}
-              </h3>
-
-              {!isGroupForm ? (
-              <div>
-                <label className="label">{t("inventory.openingStock")}</label>
-                <input
-                  id="inventory-opening-stock"
-                  className="input-compact mt-1 w-full"
-                  name="openingStock"
-                  type="number"
-                  min="0"
-                  step="0.1"
-                  value={form.openingStock}
-                  onChange={handleFormChange}
-                />
-              </div>
-              ) : null}
-              <div>
-                <label className="label">
-                  {t("inventory.measuringUnit")}
-                </label>
-                <select
-                  id="inventory-measuring-unit"
-                  className="input-compact mt-1 w-full"
-                  value={primaryUnitSelectValue}
-                  onChange={handlePrimaryUnitChange}
-                >
-                  <option value="">
-                    {t("unitsManagement.selectPrimary")}
-                  </option>
-                  {primaryUnitChoices.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <UnitQuickCreate
-                  idPrefix="inventory-primary-unit-new"
-                  onCreated={(unit) => handleUnitCreated(unit, "primary")}
-                />
-                {unitsError ? (
-                  <p className="mt-2 text-xs text-rose-600">{unitsError}</p>
-                ) : null}
-                {!unitsError && unitsLoading ? (
-                  <p className="mt-2 text-xs text-secondary-500">
-                    {t("common.loading")}
-                  </p>
-                ) : null}
-                {!unitsError && !unitsLoading && unitOptions.length === 0 ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-secondary-500">
-                    <span>{t("unitsManagement.manageHint")}</span>
-                    <Link
-                      className="font-semibold text-emerald-600 hover:text-emerald-700"
-                      to={buildSettingsTabPath(UNITS_SETTINGS_TAB)}
-                    >
-                      {t("unitsManagement.manageCta")}
-                    </Link>
-                  </div>
-                ) : null}
-              </div>
-              <div className="lg:col-start-3 lg:border-l lg:border-secondary-200 lg:pl-6 dark:border-slate-800">
-                <label className="label">{t("products.secondaryUnit")}</label>
-                <select
-                  id="inventory-secondary-unit"
-                  className="input-compact mt-1 w-full"
-                  value={secondaryUnitSelectValue}
-                  onChange={handleSecondaryUnitChange}
-                  disabled={!hasPrimaryUnitSelected}
-                >
-                  <option value="">
-                    {t("unitsManagement.selectSecondary")}
-                  </option>
-                  {secondaryUnitChoices.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                {!hasPrimaryUnitSelected ? (
-                  <p className="mt-2 text-xs text-secondary-500">
-                    Add a primary unit first.
-                  </p>
-                ) : (
-                  <UnitQuickCreate
-                    idPrefix="inventory-secondary-unit-new"
-                    onCreated={(unit) => handleUnitCreated(unit, "secondary")}
-                  />
-                )}
-              </div>
-              <div>
-                <label className="label">
-                  {t("products.conversionRate")}
-                </label>
-                <input
-                  id="inventory-conversion-rate"
-                  className="input-compact mt-1 w-full"
-                  name="conversionRate"
-                  type="number"
-                  step="1"
-                  value={form.conversionRate}
-                  onChange={handleFormChange}
-                />
-              </div>
-              {!isGroupForm ? (
-              <>
-              <div>
-                <label className="label">{t("products.salePrice")}</label>
-                <input
-                  id="inventory-sale-price"
-                  className="input-compact mt-1 w-full"
-                  name="salePrice"
-                  type="number"
-                  step="0.1"
-                  value={form.salePrice}
-                  onChange={handleFormChange}
-                />
-              </div>
-              {canViewPurchasePrice ? (
-                <div>
-                  <label className="label">
-                    {t("products.purchasePrice")}
-                  </label>
-                  <input
-                    id="inventory-purchase-price"
+                <div className="lg:col-start-3 lg:border-l lg:border-secondary-200 lg:pl-6 dark:border-slate-800">
+                  <label className="label">{t("products.secondaryUnit")}</label>
+                  <select
+                    id="inventory-secondary-unit"
                     className="input-compact mt-1 w-full"
-                    name="purchasePrice"
-                    type="number"
-                    step="0.1"
-                    value={form.purchasePrice}
-                    onChange={handleFormChange}
-                    readOnly={!canManagePurchasePrice}
-                    disabled={!canManagePurchasePrice}
-                  />
-                </div>
-              ) : null}
-              <div className="lg:col-start-3 lg:border-l lg:border-secondary-200 lg:pl-6 dark:border-slate-800">
-                <label className="label">
-                  {t("products.secondaryPrice")}
-                </label>
-                <input
-                  id="inventory-secondary-sale-price"
-                  className="input-compact mt-1 w-full"
-                  name="secondarySalePrice"
-                  type="number"
-                  step="0.01"
-                  value={form.secondarySalePrice}
-                  onChange={handleFormChange}
-                />
-              </div>
-              </>
-              ) : null}
-              <div className="flex flex-col justify-end">
-                <div className="flex items-center justify-between rounded-xl border border-secondary-200 bg-secondary-50/20 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-900/50">
-                  <span className="text-sm font-semibold text-secondary-700 dark:text-secondary-300">
-                    {t("inventory.lowStockAlert")}
-                  </span>
-                  <label className="relative inline-flex cursor-pointer items-center text-xs">
-                    <input
-                      id="inventory-low-stock-alert"
-                      type="checkbox"
-                      className="peer sr-only"
-                      name="lowStockAlert"
-                      checked={form.lowStockAlert}
-                      onChange={handleFormChange}
-                    />
-                    <div className="peer h-6 w-11 rounded-full bg-secondary-200 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-secondary-300 after:bg-white after:transition-all after:content-[''] peer-checked:bg-primary peer-checked:after:translate-x-full peer-checked:after:border-white peer-focus:outline-none dark:bg-slate-700"></div>
-                  </label>
-                </div>
-              </div>
-              {showJewelleryFields ? (
-                <div className="sm:col-span-2">
-                  <label className="label">Purity</label>
-                  {purityOptions.length > 0 ? (
-                    <select
-                      id="inventory-purity"
-                      className="input-compact mt-1 w-full"
-                      name="purity"
-                      value={form.purity}
-                      onChange={handleFormChange}
-                    >
-                      <option value="">Select purity</option>
-                      {purityOptions.map((option) => (
-                        <option key={option} value={option}>
-                          {option}
-                        </option>
-                      ))}
-                    </select>
+                    value={secondaryUnitSelectValue}
+                    onChange={handleSecondaryUnitChange}
+                    disabled={!hasPrimaryUnitSelected}
+                  >
+                    <option value="">
+                      {t("unitsManagement.selectSecondary")}
+                    </option>
+                    {secondaryUnitChoices.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  {!hasPrimaryUnitSelected ? (
+                    <p className="mt-2 text-xs text-secondary-500">
+                      Add a primary unit first.
+                    </p>
                   ) : (
-                    <input
-                      id="inventory-purity"
-                      className="input-compact mt-1 w-full"
-                      name="purity"
-                      value={form.purity}
-                      onChange={handleFormChange}
-                      placeholder="e.g. 22K or 925"
+                    <UnitQuickCreate
+                      idPrefix="inventory-secondary-unit-new"
+                      onCreated={(unit) => handleUnitCreated(unit, "secondary")}
                     />
                   )}
                 </div>
-              ) : null}
-            </div>
-          </FormSectionCard>
+                <div>
+                  <label className="label">
+                    {t("products.conversionRate")}
+                  </label>
+                  <input
+                    id="inventory-conversion-rate"
+                    className="input-compact mt-1 w-full"
+                    name="conversionRate"
+                    type="number"
+                    step="1"
+                    value={form.conversionRate}
+                    onChange={handleFormChange}
+                  />
+                </div>
+                {!isGroupForm ? (
+                <>
+                <div>
+                  <label className="label">{t("products.salePrice")}</label>
+                  <input
+                    id="inventory-sale-price"
+                    className="input-compact mt-1 w-full"
+                    name="salePrice"
+                    type="number"
+                    step="0.1"
+                    value={form.salePrice}
+                    onChange={handleFormChange}
+                  />
+                </div>
+                {canViewPurchasePrice ? (
+                  <div>
+                    <label className="label">
+                      {t("products.purchasePrice")}
+                    </label>
+                    <input
+                      id="inventory-purchase-price"
+                      className="input-compact mt-1 w-full"
+                      name="purchasePrice"
+                      type="number"
+                      step="0.1"
+                      value={form.purchasePrice}
+                      onChange={handleFormChange}
+                      readOnly={!canManagePurchasePrice}
+                      disabled={!canManagePurchasePrice}
+                    />
+                  </div>
+                ) : null}
+                <div className="lg:col-start-3 lg:border-l lg:border-secondary-200 lg:pl-6 dark:border-slate-800">
+                  <label className="label">
+                    {t("products.secondaryPrice")}
+                  </label>
+                  <input
+                    id="inventory-secondary-sale-price"
+                    className="input-compact mt-1 w-full"
+                    name="secondarySalePrice"
+                    type="number"
+                    step="0.01"
+                    value={form.secondarySalePrice}
+                    onChange={handleFormChange}
+                  />
+                </div>
+                </>
+                ) : null}
+                <div className="flex flex-col justify-end sm:col-span-2 lg:col-span-1">
+                  <Switch
+                    id="inventory-low-stock-alert"
+                    size="sm"
+                    checked={Boolean(form.lowStockAlert)}
+                    onChange={(next) => setForm((previous) => ({ ...previous, lowStockAlert: next }))}
+                    label={t("inventory.lowStockAlert")}
+                  />
+                </div>
+                {showJewelleryFields ? (
+                  <div className="sm:col-span-2">
+                    <label className="label">Purity</label>
+                    {purityOptions.length > 0 ? (
+                      <select
+                        id="inventory-purity"
+                        className="input-compact mt-1 w-full"
+                        name="purity"
+                        value={form.purity}
+                        onChange={handleFormChange}
+                      >
+                        <option value="">Select purity</option>
+                        {purityOptions.map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        id="inventory-purity"
+                        className="input-compact mt-1 w-full"
+                        name="purity"
+                        value={form.purity}
+                        onChange={handleFormChange}
+                        placeholder="e.g. 22K or 925"
+                      />
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            </FormSectionCard>
+
+            {!isGroupForm ? (
+                <div className="rounded-2xl border border-secondary-200/70 bg-mist/60 p-3 dark:border-slate-800/70 dark:bg-slate-900/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-secondary-400">
+                        {t("inventory.stockLots") || "Stock lots"}
+                      </p>
+                      <p className="mt-1 text-sm text-secondary-700">
+                        {editingId
+                          ? t("inventory.stockLotsEditHint") ||
+                            "Product details stay the same. Stock is tracked in lots below."
+                          : t("inventory.stockLotsCreateHint") ||
+                            "Optional opening lot. Later restock/purchase can add more lots."}
+                      </p>
+                    </div>
+                    {editingId ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          className="btn-ghost text-sm"
+                          onClick={() => {
+                            const productId = editingId;
+                            closeDialog();
+                            openDetailDialog(productId, "lots");
+                          }}
+                        >
+                          <Layers size={14} className="mr-1.5 inline" />
+                          {t("inventory.manageLots") || "Manage lots"}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-ghost text-sm"
+                          onClick={() => {
+                            const productId = editingId;
+                            closeDialog();
+                            openRestockDialog(productId);
+                          }}
+                        >
+                          <Plus size={14} className="mr-1.5 inline" />
+                          {t("inventory.restockAdd") || "Add stock"}
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {!editingId ? (
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="label">
+                          {t("inventory.expiryDateOptional") ||
+                            "Expiry Date (Optional)"}
+                        </label>
+                        <div className="mt-1">
+                          <FlexibleDateInput
+                            id="inventory-expiry-date"
+                            name="expiryDate"
+                            value={form.expiryDate}
+                            onChange={handleFormChange}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="label" htmlFor="inventory-batch-number">
+                          {t("inventory.batchNumber") || "Batch No."}
+                        </label>
+                        <input
+                          id="inventory-batch-number"
+                          name="batchNumber"
+                          className="input-compact mt-1 h-11 w-full"
+                          value={form.batchNumber}
+                          onChange={handleFormChange}
+                          placeholder={
+                            t("inventory.batchNumberPlaceholder") || "Eg. LOT-A12"
+                          }
+                        />
+                        <p className="mt-1 text-xs text-secondary-500">
+                          {t("inventory.batchOpeningStockHint") ||
+                            `This opening lot holds the full opening stock (${form.openingStock || 0}).`}
+                        </p>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {editingId && (
+                    <div className="mt-4 space-y-2">
+                      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-secondary-400">
+                        {t("inventory.existingLots") || "Existing open lots"}
+                      </p>
+                      {editBatches.length > 0 ? (
+                        editBatches.map((batch, batchIndex) => {
+                          const batchExpiry =
+                            toDateInputValue(batch.expiryDate) || "";
+                          return (
+                            <div
+                              key={batch.id || `batch-${batchIndex}`}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-secondary-200/80 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950/50"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-ink-light">
+                                  {batch.batchNumber
+                                    ? `${t("inventory.batchNumber") || "Batch"}: ${batch.batchNumber}`
+                                    : t("inventory.noBatchNumber") ||
+                                      "No batch no."}
+                                </div>
+                                <div
+                                  className={
+                                    batchExpiry
+                                      ? getExpiryDateColorClass(batchExpiry)
+                                      : "text-secondary-500"
+                                  }
+                                >
+                                  {batchExpiry
+                                    ? formatDateBoth(batchExpiry)
+                                    : t("inventory.noExpiry") || "No expiry"}
+                                </div>
+                              </div>
+                              <span className="font-semibold text-ink-light">
+                                {formatQuantity(batch.quantityOnHand || 0)}
+                                {form.primaryUnit ? ` ${form.primaryUnit}` : ""}
+                              </span>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <p className="text-xs text-secondary-500">
+                          {t("inventory.noBatches") || "No open lots yet."}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+            ) : null}
+
+            {hasRestaurantAddon(businessProfile) && editingId && !isGroupForm ? (
+              <FormSectionCard
+                title={t("inventory.recipe.title") || "Recipe"}
+                hint={t("inventory.recipe.hint") || "Ingredients used when this menu item is sold."}
+              >
+                <RecipeEditor
+                  productId={editingId}
+                  salePrice={parseNumber(form.salePrice)}
+                  canViewCost={canViewPurchasePrice}
+                  canManage={canManageInventory}
+                  onRecipeSaved={(result) => {
+                    if (result?.stockMode) {
+                      setForm((previous) => ({
+                        ...previous,
+                        stockMode: String(result.stockMode),
+                      }));
+                    }
+                    patchProduct(editingId, {
+                      stockMode: result?.stockMode,
+                    });
+                  }}
+                />
+              </FormSectionCard>
+            ) : null}
+
+          </div>
 
           {isGroupForm ? (
-            <VariantsEditor
-              optionNames={variantNames}
-              onOptionNamesChange={setVariantNames}
-              rows={variantRows}
-              onRowsChange={(rows) => {
-                setVariantRows(rows);
-                setVariantRowErrors({});
-                setVariantFormError("");
-              }}
-              rowErrors={variantRowErrors}
-              formError={variantFormError}
-              existing={groupVariants}
-              existingLoading={groupVariantsLoading}
-              onEditVariant={(variantId) => {
-                closeDialog();
-                openEditDialog(variantId);
-              }}
-              unit={cleanUnitLabel(form.primaryUnit)}
-              canViewPurchasePrice={canViewPurchasePrice}
-              canManagePurchasePrice={canManagePurchasePrice}
-              canGenerateCodes={canGenerateCodes}
-              defaults={{
-                salePrice: variantRows[variantRows.length - 1]?.salePrice ?? "",
-                purchasePrice: variantRows[variantRows.length - 1]?.purchasePrice ?? "",
-              }}
-            />
+            <div data-step="variants" className={activeStep === "variants" ? "space-y-5" : "hidden"}>
+              {isGroupForm ? (
+                <VariantsEditor
+                  optionNames={variantNames}
+                  onOptionNamesChange={setVariantNames}
+                  rows={variantRows}
+                  onRowsChange={(rows) => {
+                    setVariantRows(rows);
+                    setVariantRowErrors({});
+                    setVariantFormError("");
+                  }}
+                  rowErrors={variantRowErrors}
+                  formError={variantFormError}
+                  existing={groupVariants}
+                  existingLoading={groupVariantsLoading}
+                  onEditVariant={(variantId) => {
+                    closeDialog();
+                    openEditDialog(variantId);
+                  }}
+                  unit={cleanUnitLabel(form.primaryUnit)}
+                  canViewPurchasePrice={canViewPurchasePrice}
+                  canManagePurchasePrice={canManagePurchasePrice}
+                  canGenerateCodes={canGenerateCodes}
+                  defaults={{
+                    salePrice: variantRows[variantRows.length - 1]?.salePrice ?? "",
+                    purchasePrice: variantRows[variantRows.length - 1]?.purchasePrice ?? "",
+                  }}
+                  suggestedOptions={onlineSelling ? catalogKind.variantOptions : []}
+                />
+              ) : null}
+
+            </div>
           ) : null}
 
           {onlineSelling ? (
-            <OnlineStoreSection
-              value={online}
-              onChange={(patch) => setOnline((previous) => ({ ...previous, ...patch }))}
-              itemName={form.name}
-              salePrice={form.salePrice === "0" ? "" : form.salePrice}
-              isVariantGroup={isGroupForm}
-              onlineAvailable={editingId ? editingOnlineAvailable : undefined}
-            />
-          ) : null}
+            <div data-step="online" className={activeStep === "online" ? "space-y-5" : "hidden"}>
+              {onlineSelling ? (
+                <ProductSpecsSection
+                  specifications={online.specifications}
+                  tags={online.tags}
+                  onChange={(patch) => {
+                    if (patch.specifications) setSpecsError("");
+                    setOnline((previous) => ({ ...previous, ...patch }));
+                  }}
+                  suggestedSpecs={catalogKind.specs}
+                  error={specsError}
+                  isVariantGroup={isGroupForm}
+                />
+              ) : null}
 
-          {hasRestaurantAddon(businessProfile) && editingId && !isGroupForm ? (
-            <FormSectionCard
-              title={t("inventory.recipe.title") || "Recipe"}
-              hint={t("inventory.recipe.hint") || "Ingredients used when this menu item is sold."}
-            >
-              <RecipeEditor
-                productId={editingId}
-                salePrice={parseNumber(form.salePrice)}
-                canViewCost={canViewPurchasePrice}
-                canManage={canManageInventory}
-                onRecipeSaved={(result) => {
-                  if (result?.stockMode) {
-                    setForm((previous) => ({
-                      ...previous,
-                      stockMode: String(result.stockMode),
-                    }));
-                  }
-                  patchProduct(editingId, {
-                    stockMode: result?.stockMode,
-                  });
-                }}
-              />
-            </FormSectionCard>
-          ) : null}
+              {onlineSelling ? (
+                <OnlineStoreSection
+                  value={online}
+                  onChange={(patch) => setOnline((previous) => ({ ...previous, ...patch }))}
+                  itemName={form.name}
+                  salePrice={form.salePrice === "0" ? "" : form.salePrice}
+                  isVariantGroup={isGroupForm}
+                  onlineAvailable={editingId ? editingOnlineAvailable : undefined}
+                />
+              ) : null}
 
-          <div className="mobile-sticky-actions flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <button
-              id="inventory-item-close"
-              className="btn-secondary w-full sm:w-auto"
-              type="button"
-              onClick={closeDialog}
-            >
-              {t("common.close")}
-            </button>
-            <button
-              id="inventory-item-save"
-              className="btn-primary w-full sm:w-auto"
-              type="submit"
-              disabled={saving}
-            >
-              {saving
-                ? t("common.loading")
-                : editingId
-                  ? t("common.update")
-                  : isGroupForm
-                    ? t("inventory.variants.saveGroup")
-                    : t("inventory.addItem")}
-            </button>
-          </div>
+            </div>
+          ) : null}
         </form>
       </Dialog>
 
@@ -3656,11 +3828,32 @@ export default function Inventory() {
         }}
       />
 
-      <ImageCropperModal
-        isOpen={isCropperOpen}
-        imageSrc={cropperImageSrc}
-        onClose={() => setIsCropperOpen(false)}
-        onCrop={handleCropComplete}
+      <ProductPhotoEditor
+        isOpen={Boolean(photoEditor)}
+        source={photoEditor?.source}
+        defaultShape={
+          photoEditor?.url
+            ? "original"
+            : onlineSelling
+              ? catalogKind.photoShape || "original"
+              : "square"
+        }
+        error={mediaUploadError}
+        onClose={() => {
+          if (!imageUploading) setPhotoEditor(null);
+        }}
+        onSave={handlePhotoEdited}
+      />
+
+      <ProductVideoDialog
+        isOpen={Boolean(videoDraft)}
+        file={videoDraft}
+        videoCount={formMedia.filter((entry) => entry.type === "video").length}
+        error={mediaUploadError}
+        onClose={() => {
+          if (!imageUploading) setVideoDraft(null);
+        }}
+        onSave={handleVideoChosen}
       />
 
       <ConfirmDialog

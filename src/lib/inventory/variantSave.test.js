@@ -17,6 +17,8 @@ const shared = {
   slug: 'yadea-g5',
   onlineStockBuffer: 1,
   weightGrams: 80000,
+  specifications: [{ name: 'Battery', value: '72V' }],
+  tags: ['scooter'],
   isVariantGroup: true,
   batchNumber: 'B1',
   lowStockAlert: true,

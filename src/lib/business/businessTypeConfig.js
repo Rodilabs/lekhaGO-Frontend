@@ -1,4 +1,5 @@
 import { withStudentsNavItem } from '../students/access.js';
+import { withOnlineOrdersNavItem } from '../onlineStore/access.js';
 
 const RETAIL_BUSINESS_TYPE = 'retail';
 const RETAIL_SALES_LABEL = 'Quick POS';
@@ -114,5 +115,5 @@ export function getNavigationForBusinessType(navigation = [], businessProfile) {
     normalized.splice(billingIndex, 0, servicesItem);
   }
 
-  return withStudentsNavItem(normalized, businessProfile);
+  return withOnlineOrdersNavItem(withStudentsNavItem(normalized, businessProfile), businessProfile);
 }

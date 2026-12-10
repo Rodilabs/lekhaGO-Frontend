@@ -17,6 +17,7 @@ import { buildSettingsTabPath, ORDER_ATTRIBUTES_SETTINGS_TAB, SUBSCRIPTION_SETTI
 import { broadcastStaleData, useSSE } from '../hooks/useSSE';
 import { APP_REFRESH_EVENT } from '../lib/pwa';
 import StudentsRoute from '../components/students/StudentsRoute.jsx';
+import { hasOnlineStoreAddon } from '../lib/onlineStore/access.js';
 import {
   canUseHotelApis,
   canUseRestaurantApis,
@@ -67,6 +68,7 @@ import {
   StudentEnrollments,
   StudentShifts,
   Students,
+  OnlineOrders,
   Tables,
   Tasks,
 } from './pages';
@@ -137,6 +139,7 @@ export default function AppShell() {
   const servicesEnabled = businessProfile?.modules?.services !== false;
   const restaurantAddonEnabled = canUseRestaurantApis(businessProfile);
   const hotelEnabled = canUseHotelApis(businessProfile);
+  const onlineStoreEnabled = hasOnlineStoreAddon(businessProfile);
   const cafeOrdersEnabled = businessProfile?.modules?.orders === true || businessProfile?.type === 'cafe' || businessProfile?.settings?.enabledModules?.includes('tables');
   const salesRoute = businessProfile?.salesFlow?.route || '/app/pos';
   const posPageElement = <QuickPos />;
@@ -380,6 +383,22 @@ export default function AppShell() {
                           <SubscriptionFeatureRoute featureKey="housekeeping">
                             {hotelEnabled ? <HotelHousekeeping /> : <Navigate to="/app" replace />}
                           </SubscriptionFeatureRoute>
+                        </RoleGuard>
+                      </EmailActivationRequiredRoute>
+                    )}
+                  />
+                  <Route
+                    path="online-orders"
+                    element={(
+                      <EmailActivationRequiredRoute>
+                        <RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}>
+                          {onlineStoreEnabled ? (
+                            <SubscriptionFeatureRoute featureKey="onlineOrders">
+                              <OnlineOrders />
+                            </SubscriptionFeatureRoute>
+                          ) : (
+                            <Navigate to="/app" replace />
+                          )}
                         </RoleGuard>
                       </EmailActivationRequiredRoute>
                     )}

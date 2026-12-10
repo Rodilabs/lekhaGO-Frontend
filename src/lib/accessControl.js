@@ -25,6 +25,7 @@ const PERMISSION_KEYS = [
   'barcodes',
   'students',
   'studentAttendance',
+  'onlineOrders',
 ];
 
 /**
@@ -66,6 +67,7 @@ const PARTY_DEPENDENT_PERMISSION_KEYS = [
 const CAFE_PERMISSION_KEYS = new Set(['tables', 'orders', 'billing', 'kitchen']);
 const HOTEL_PERMISSION_KEYS = new Set(['frontDesk', 'housekeeping']);
 const STUDENT_PERMISSION_KEYS = new Set(['students', 'studentAttendance']);
+const ONLINE_STORE_PERMISSION_KEYS = new Set(['onlineOrders']);
 
 /** Permission keys hidden from the staff permission editor unless cafe/hotel modules are on. */
 const STAFF_PERMISSION_UI_HIDDEN_KEYS = new Set([
@@ -78,6 +80,7 @@ const STAFF_PERMISSION_UI_HIDDEN_KEYS = new Set([
   'housekeeping',
   'students',
   'studentAttendance',
+  'onlineOrders',
 ]);
 
 /** Preferred display order for the staff permission editor. */
@@ -106,6 +109,7 @@ const STAFF_PERMISSION_UI_ORDER = [
   'housekeeping',
   'students',
   'studentAttendance',
+  'onlineOrders',
 ];
 
 export const STAFF_PERMISSION_UI_GROUPS = [
@@ -116,6 +120,7 @@ export const STAFF_PERMISSION_UI_GROUPS = [
   { id: 'cafe', keys: ['tables', 'orders', 'billing', 'kitchen'] },
   { id: 'hotel', keys: ['frontDesk', 'housekeeping'] },
   { id: 'students', keys: ['students', 'studentAttendance'] },
+  { id: 'online', keys: ['onlineOrders'] },
 ];
 
 const FEATURE_PERMISSION_MAP = {
@@ -156,6 +161,7 @@ const FEATURE_PERMISSION_MAP = {
   barcodes: 'barcodes',
   students: 'students',
   studentAttendance: 'studentAttendance',
+  onlineOrders: 'onlineOrders',
 };
 
 const SUBSCRIPTION_FEATURE_ALIASES = {
@@ -176,6 +182,9 @@ const SUBSCRIPTION_FEATURE_ALIASES = {
   // plans do not gate it separately.
   students: 'services',
   studentAttendance: 'services',
+  // The online store add-on is switched on per business; its orders become
+  // sales, so the plan's sales feature covers it.
+  onlineOrders: 'sales',
 };
 
 function asObject(value) {
@@ -252,6 +261,7 @@ export function getStaffPermissionUiFeatures(features = [], {
   includeCafeModules = false,
   includeHotelModules = false,
   includeStudentModules = false,
+  includeOnlineStoreModules = false,
 } = {}) {
   const byKey = new Map();
 
@@ -270,7 +280,9 @@ export function getStaffPermissionUiFeatures(features = [], {
     const isCafeKey = CAFE_PERMISSION_KEYS.has(permissionKey) || CAFE_PERMISSION_KEYS.has(rawKey);
     const isHotelKey = HOTEL_PERMISSION_KEYS.has(permissionKey) || HOTEL_PERMISSION_KEYS.has(rawKey);
     const isStudentKey = STUDENT_PERMISSION_KEYS.has(permissionKey) || STUDENT_PERMISSION_KEYS.has(rawKey);
-    const allowHidden = (includeCafeModules && isCafeKey)
+    const isOnlineStoreKey = ONLINE_STORE_PERMISSION_KEYS.has(permissionKey) || ONLINE_STORE_PERMISSION_KEYS.has(rawKey);
+    const allowHidden = (includeOnlineStoreModules && isOnlineStoreKey)
+      || (includeCafeModules && isCafeKey)
       || (includeHotelModules && isHotelKey)
       || (includeStudentModules && isStudentKey);
     if (

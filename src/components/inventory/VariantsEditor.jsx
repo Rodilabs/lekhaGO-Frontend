@@ -7,6 +7,7 @@ import {
   makeVariantRow,
   variantLabel,
 } from '@/lib/inventory/onlineProduct.js';
+import { unusedSuggestions } from '@/lib/inventory/catalogKinds.js';
 
 const formatQty = (value) =>
   Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -32,6 +33,7 @@ export default function VariantsEditor({
   canManagePurchasePrice = false,
   canGenerateCodes = false,
   defaults = {},
+  suggestedOptions = [],
 }) {
   const { t } = useI18n();
   const namesLocked = existing.length > 0;
@@ -44,6 +46,14 @@ export default function VariantsEditor({
     onOptionNamesChange(next);
   };
   const addName = () => onOptionNamesChange([...names, '']);
+  // A suggestion fills the first empty option, or adds one when there is room.
+  const suggestions = namesLocked ? [] : unusedSuggestions(suggestedOptions, names);
+  const emptyIndex = names.findIndex((name) => !name.trim());
+  const canTakeSuggestion = emptyIndex >= 0 || names.length < MAX_VARIANT_OPTIONS;
+  const useSuggestion = (name) => {
+    if (emptyIndex >= 0) setName(emptyIndex, name);
+    else if (names.length < MAX_VARIANT_OPTIONS) onOptionNamesChange([...names, name]);
+  };
   const removeName = (index) => {
     onOptionNamesChange(names.filter((_, position) => position !== index));
     onRowsChange(rows.map((row) => ({
@@ -85,7 +95,7 @@ export default function VariantsEditor({
                 {!namesLocked && names.length > 1 ? (
                   <button
                     type="button"
-                    className="btn-ghost h-8 w-8 rounded-lg p-0 text-secondary-500"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-secondary-200 text-secondary-500 transition hover:bg-secondary-50 hover:text-ink dark:border-slate-700 dark:hover:bg-slate-800"
                     onClick={() => removeName(index)}
                     aria-label={t('inventory.variants.removeOption')}
                     title={t('inventory.variants.removeOption')}
@@ -109,6 +119,21 @@ export default function VariantsEditor({
           <p className="mt-1 text-[11px] text-secondary-500">
             {namesLocked ? t('inventory.variants.optionsLockedHint') : t('inventory.variants.optionsHint')}
           </p>
+          {suggestions.length && canTakeSuggestion ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label={t('inventory.variants.suggested')}>
+              <span className="text-[11px] font-semibold text-secondary-500">{t('inventory.variants.suggested')}</span>
+              {suggestions.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  className="inline-flex h-7 items-center gap-1 rounded-full border border-dashed border-secondary-300 px-2.5 text-xs font-medium text-secondary-700 transition hover:border-primary hover:text-primary dark:border-slate-700 dark:text-secondary-300"
+                  onClick={() => useSuggestion(name)}
+                >
+                  <Plus size={12} /> {name}
+                </button>
+              ))}
+            </div>
+          ) : null}
         </div>
 
         {existing.length || existingLoading ? (
@@ -242,7 +267,7 @@ export default function VariantsEditor({
                   />
                   <button
                     type="button"
-                    className="btn-ghost flex h-9 items-center justify-center rounded-lg p-0 text-rose-600"
+                    className="flex h-9 w-full items-center justify-center rounded-lg text-rose-600 transition hover:bg-rose-50 dark:hover:bg-rose-950/30"
                     onClick={() => removeRow(row.key)}
                     aria-label={t('inventory.variants.removeVariant')}
                     title={t('inventory.variants.removeVariant')}

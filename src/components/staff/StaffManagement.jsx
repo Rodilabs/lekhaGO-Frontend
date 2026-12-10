@@ -43,6 +43,7 @@ import {
   omitStudentPermissions,
 } from "../../lib/accessControl";
 import { hasStudentsAddon } from "../../lib/students/access";
+import { hasOnlineStoreAddon } from "../../lib/onlineStore/access";
 import { formatMaybeDate, todayISODate, WEEKDAY_KEYS } from "../../lib/dates/datetime";
 import { useAuth } from "../../lib/auth";
 import { useBusinessSettings } from "../../lib/business/businessSettings";
@@ -397,13 +398,15 @@ function StaffFormDialog({
     businessProfile?.modules?.hotel === true ||
     businessProfile?.type === "hotel";
   const includeStudentModules = hasStudentsAddon(businessProfile);
+  const includeOnlineStoreModules = hasOnlineStoreAddon(businessProfile);
   const visibleFeatures = useMemo(
     () => getStaffPermissionUiFeatures(meta.features, {
       includeCafeModules,
       includeHotelModules,
       includeStudentModules,
+      includeOnlineStoreModules,
     }),
-    [meta.features, includeCafeModules, includeHotelModules, includeStudentModules],
+    [meta.features, includeCafeModules, includeHotelModules, includeStudentModules, includeOnlineStoreModules],
   );
   const ownerOnlyKeys = useMemo(
     () => new Set(getOwnerOnlyPermissionKeys(meta.features)),

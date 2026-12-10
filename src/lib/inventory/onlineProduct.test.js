@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addTags,
   buildOnlineFields,
+  cleanSpecifications,
+  makeSpecRow,
   buildVariantOptions,
   cleanOptionNames,
   cleanSlugInput,
@@ -39,9 +42,27 @@ describe('readProductImages', () => {
 
 describe('buildOnlineFields', () => {
   it('keeps imageUrl as the first photo', () => {
-    const fields = buildOnlineFields({ ...makeEmptyOnline(), images: ['x', 'y'] });
+    const fields = buildOnlineFields({
+      ...makeEmptyOnline(),
+      media: [{ type: 'image', url: 'x' }, { type: 'image', url: 'y' }],
+    });
     expect(fields.imageUrl).toBe('x');
     expect(fields.images).toEqual([{ url: 'x', sortOrder: 0 }, { url: 'y', sortOrder: 1 }]);
+    expect(fields.videos).toEqual([]);
+  });
+
+  it('keeps videos apart from photos, in gallery order', () => {
+    const fields = buildOnlineFields({
+      ...makeEmptyOnline(),
+      media: [
+        { type: 'video', url: 'v.mp4', posterUrl: 'v.jpg' },
+        { type: 'image', url: 'a' },
+      ],
+    });
+    // The first photo is the main one even when a video comes first.
+    expect(fields.imageUrl).toBe('a');
+    expect(fields.images).toEqual([{ url: 'a', sortOrder: 1 }]);
+    expect(fields.videos).toEqual([{ url: 'v.mp4', posterUrl: 'v.jpg', sortOrder: 0 }]);
   });
 
   it('turns blanks into null and cleans numbers', () => {
@@ -51,15 +72,18 @@ describe('buildOnlineFields', () => {
       description: null,
       images: [],
       imageUrl: null,
+      videos: [],
       slug: null,
       onlineStockBuffer: 0,
       weightGrams: null,
+      specifications: [],
+      tags: [],
     });
     const fields = buildOnlineFields({
       showOnline: true,
       onlinePrice: '1,85,000',
       description: '  Fast  ',
-      images: [],
+      media: [],
       slug: 'Yadea G5-',
       onlineStockBuffer: '2',
       weightGrams: '85000',
@@ -81,8 +105,12 @@ describe('buildOnlineFields', () => {
       slug: 'item',
       onlineStockBuffer: 1,
       weightGrams: null,
+      specifications: [{ name: 'RAM', value: '8 GB' }],
+      tags: ['phone'],
     };
     const fields = buildOnlineFields(productToOnline(product));
+    expect(fields.specifications).toEqual([{ name: 'RAM', value: '8 GB' }]);
+    expect(fields.tags).toEqual(['phone']);
     expect(fields).toMatchObject({
       showOnline: true,
       onlinePrice: 99,
@@ -92,6 +120,34 @@ describe('buildOnlineFields', () => {
       onlineStockBuffer: 1,
       weightGrams: null,
     });
+  });
+});
+
+describe('specifications and tags', () => {
+  it('old products without them read as empty lists', () => {
+    const online = productToOnline({ name: 'Pen' });
+    expect(online.specifications).toEqual([]);
+    expect(online.tags).toEqual([]);
+  });
+
+  it('drops blank rows, trims, and refuses half rows and repeats', () => {
+    expect(cleanSpecifications([
+      makeSpecRow(' Fabric ', ' Cotton '),
+      makeSpecRow('', ''),
+      makeSpecRow('Fit', 'Regular'),
+    ])).toEqual({
+      specifications: [{ name: 'Fabric', value: 'Cotton' }, { name: 'Fit', value: 'Regular' }],
+      error: '',
+    });
+    expect(cleanSpecifications([makeSpecRow('Fabric', '')]).error).toBe('incomplete');
+    expect(cleanSpecifications([makeSpecRow('', 'Cotton')]).error).toBe('incomplete');
+    expect(cleanSpecifications([makeSpecRow('RAM', '8'), makeSpecRow('ram', '6')]).error).toBe('duplicate');
+  });
+
+  it('adds comma-separated tags once each, any case', () => {
+    expect(addTags(['Summer'], ' summer, Kurti ,, new   arrival')).toEqual(['Summer', 'Kurti', 'new arrival']);
+    const full = Array.from({ length: 20 }, (_, i) => `t${i}`);
+    expect(addTags(full, 'one more')).toHaveLength(20);
   });
 });
 

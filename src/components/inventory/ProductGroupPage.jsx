@@ -400,7 +400,7 @@ export default function ProductGroupPage({
               <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary-400" aria-hidden="true" />
               <input
                 id="inventory-group-search"
-                className="input-compact w-full pl-9"
+                className="input-compact w-full !pl-9"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder={t('inventory.group.searchVariants')}
