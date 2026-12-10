@@ -160,6 +160,44 @@ describe('ledger helpers', () => {
     expect(report.totals).toBeNull();
   });
 
+  it('keeps the card stats from the report as sent', () => {
+    const report = normalizeLedgerReportResponse({
+      items: [],
+      total: 0,
+      stats: {
+        openingBalance: '1000',
+        openingBalanceSide: 'dr',
+        totalDebit: 5000,
+        totalCredit: 4800,
+        netMovement: 200,
+        netMovementSide: 'Dr',
+        currentBalance: 1200,
+        currentBalanceSide: 'Dr',
+        receivable: 3000,
+        receivableParties: 4,
+        payable: 1800,
+        payableParties: 2,
+        entries: 57,
+      },
+    });
+    expect(report.stats).toEqual({
+      openingBalance: 1000,
+      openingBalanceSide: 'Dr',
+      totalDebit: 5000,
+      totalCredit: 4800,
+      netMovement: 200,
+      netMovementSide: 'Dr',
+      currentBalance: 1200,
+      currentBalanceSide: 'Dr',
+      receivable: 3000,
+      receivableParties: 4,
+      payable: 1800,
+      payableParties: 2,
+      entries: 57,
+    });
+    expect(normalizeLedgerReportResponse({ items: [] }).stats).toBeNull();
+  });
+
   it('keeps the all-rows totals from the report', () => {
     const report = normalizeLedgerReportResponse({
       items: [],

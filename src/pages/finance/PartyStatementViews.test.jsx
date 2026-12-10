@@ -172,6 +172,49 @@ describe('PartyStatementPrintSheet amounts', () => {
     });
   });
 
+  it('prints the opening line where it is placed and the API stats in the summary', () => {
+    const props = {
+      t,
+      logoSrc: null,
+      biz: { companyName: 'Test Shop' },
+      selectedPartyLabel: 'All parties',
+      timeSpanLabel: 'All time',
+      balanceLabel: 'Current balance',
+      balanceToneClass: '',
+      ledgerSummary: { currentBalance: 1200, currentBalanceSide: 'Dr', totalDebit: 5000, totalCredit: 4800, entries: 30 },
+      formatMoney,
+      statementRows: [
+        { ...baseRow, id: '1', type: 'sale', date: '2026-01-01', referenceDisplay: 'SAL-1', debit: 100, credit: 0, balance: 1100, balanceSide: 'Dr' },
+      ],
+      showParty: true,
+      getBalanceToneClass: () => '',
+      partySplitCards: [
+        { key: 'receivable', label: 'To receive', value: 'Rs 40,000.00', hint: 'From 7 parties' },
+        { key: 'payable', label: 'To pay', value: 'Rs 20,500.00', hint: 'From 3 parties' },
+      ],
+    };
+    const opening = { balance: 1000, balanceSide: 'Dr' };
+
+    const top = render(<PartyStatementPrintSheet {...props} openingLine={{ ...opening, position: 'top' }} />);
+    let rows = [...top.container.querySelectorAll('tbody tr')];
+    expect(rows[0].dataset.testid).toBe('ledger-opening-row');
+    expect(rows[0].textContent).toBe('ledger.openingBalanceBfRs 1,000.00 Dr');
+    const summary = top.container.querySelector('.border-t.bg-mist .grid');
+    expect(within(summary).getByText('Rs 1,200.00 Dr')).toBeTruthy();
+    expect(within(summary).getByText('To receive')).toBeTruthy();
+    expect(within(summary).getByText('From 3 parties')).toBeTruthy();
+    top.unmount();
+
+    const bottom = render(<PartyStatementPrintSheet {...props} openingLine={{ ...opening, position: 'bottom' }} />);
+    rows = [...bottom.container.querySelectorAll('tbody tr')];
+    expect(rows.at(-1).dataset.testid).toBe('ledger-opening-row');
+    expect(rows[0].dataset.testid).toBeUndefined();
+    bottom.unmount();
+
+    const none = render(<PartyStatementPrintSheet {...props} openingLine={null} />);
+    expect(none.container.querySelector('[data-testid="ledger-opening-row"]')).toBeNull();
+  });
+
   it('labels the summary debit and credit totals with Dr / Cr', () => {
     const { container } = renderSheet();
     const totalsGrid = container.querySelector('.party-statement-sheet .border-t.bg-mist .grid');

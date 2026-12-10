@@ -50,7 +50,7 @@ import {
 } from "../../lib/money/paymentType";
 import { printElement } from "../../lib/print/print";
 import {
-  formatDrCrBalance,
+  balanceSideSign,
   formatLedgerNote,
   formatSidedBalance,
 } from "../../lib/money/ledger";
@@ -2172,6 +2172,9 @@ export default function Reports() {
   const [pageSize, setPageSize] = useState(25);
   const printRef = useRef(null);
   const requestIdRef = useRef(0);
+  // Set when the party filter is cleared: the next ledger fetch skips the
+  // cache so "All parties" cards come straight from the API.
+  const forceLedgerFetchRef = useRef(false);
 
   // State 3: Cafe Seating & Detailed Order Book Data
   const [cafeSalesList, setCafeSalesList] = useState([]);
@@ -2726,6 +2729,10 @@ export default function Reports() {
       else setLedgerLoading(true);
       setLedgerStatus("");
 
+      // Stays on until a fresh response lands: the filter change can trigger
+      // more than one fetch, and a later one must not read an old cached copy.
+      const forceFetch = force || forceLedgerFetchRef.current;
+
       try {
         const response = await api.ledgerReport(
           {
@@ -2736,10 +2743,11 @@ export default function Reports() {
             ...(ledgerFilters.to ? { to: ledgerFilters.to } : {}),
             order: ledgerSortOrder,
           },
-          { force },
+          { force: forceFetch },
         );
 
         if (requestId !== requestIdRef.current) return;
+        if (forceFetch) forceLedgerFetchRef.current = false;
         setLedger(response);
       } catch (error) {
         if (requestId !== requestIdRef.current) return;
@@ -2914,28 +2922,54 @@ export default function Reports() {
   );
   const showStatementParty = !selectedPartyId;
 
+  // Card figures come from the API's stats (every matching row and every
+  // party in scope), never from adding up the rows on this page.
   const ledgerSummary = useMemo(() => {
-    const totalDebit = statementRows.reduce(
-      (sum, row) => sum + Number(row.debit || 0),
-      0,
-    );
-    const totalCredit = statementRows.reduce(
-      (sum, row) => sum + Number(row.credit || 0),
-      0,
-    );
-    const currentBalance = statementRows.length
-      ? ledgerSortOrder === "asc"
-        ? statementRows[statementRows.length - 1].runningBalance
-        : statementRows[0].runningBalance
-      : null;
-
+    const stats = ledger.stats || null;
     return {
-      totalDebit,
-      totalCredit,
-      currentBalance,
-      entries: ledger.total || statementRows.length,
+      openingBalance: stats?.openingBalance ?? null,
+      openingBalanceSide: stats?.openingBalanceSide || "",
+      totalDebit: stats?.totalDebit ?? null,
+      totalCredit: stats?.totalCredit ?? null,
+      currentBalance: stats?.currentBalance ?? null,
+      currentBalanceSide: stats?.currentBalanceSide || "",
+      receivable: stats?.receivable ?? null,
+      receivableParties: stats?.receivableParties ?? null,
+      payable: stats?.payable ?? null,
+      payableParties: stats?.payableParties ?? null,
+      entries: stats?.entries ?? null,
     };
-  }, [ledger.total, statementRows, ledgerSortOrder]);
+  }, [ledger.stats]);
+
+  // "Opening balance b/f": top of the first page when oldest first, bottom
+  // of the last page when newest first.
+  const ledgerTotalPages = Math.max(
+    1,
+    Math.ceil(Number(ledger.total || 0) / pageSize),
+  );
+  const openingLine = useMemo(() => {
+    if (ledgerSummary.openingBalance === null) return null;
+    const position =
+      ledgerSortOrder === "asc"
+        ? page === 1
+          ? "top"
+          : null
+        : page >= ledgerTotalPages
+          ? "bottom"
+          : null;
+    if (!position) return null;
+    return {
+      position,
+      balance: ledgerSummary.openingBalance,
+      balanceSide: ledgerSummary.openingBalanceSide,
+    };
+  }, [
+    ledgerSummary.openingBalance,
+    ledgerSummary.openingBalanceSide,
+    ledgerSortOrder,
+    page,
+    ledgerTotalPages,
+  ]);
 
   const selectedPartyLabel = selectedPartyId
     ? selectedPartyOption?.entity?.name ||
@@ -2976,52 +3010,78 @@ export default function Reports() {
       ? biz.logoUrl
       : `${API_BASE}${biz.logoUrl}`;
   }, [biz?.logoUrl]);
-  const balanceToneClass = getBalanceToneClass(ledgerSummary.currentBalance);
+  const balanceToneClass = getBalanceToneClass(
+    balanceSideSign(ledgerSummary.currentBalanceSide),
+  );
   const balanceLabel = getBalanceLabel(ledgerSummary.currentBalance, t);
+
+  const formatCardMoney = (amount) =>
+    amount === null || amount === undefined
+      ? "-"
+      : formatCurrency(amount, { symbol: t("currency.symbol") });
+  const formatCardBalance = (amount, side) =>
+    formatSidedBalance(amount, side, (value) =>
+      formatCurrency(value, { symbol: t("currency.symbol") }),
+    ) || "-";
+  const formatPartiesHint = (count) =>
+    count === null || count === undefined
+      ? ""
+      : Number(count) === 1
+        ? t("ledger.fromOneParty")
+        : t("ledger.fromParties", { count });
 
   const summaryCards = [
     {
       key: "balance",
       label: balanceLabel,
-      value: formatDrCrBalance(ledgerSummary.currentBalance, (amount) =>
-        formatCurrency(amount, { symbol: t("currency.symbol") }),
+      value: formatCardBalance(
+        ledgerSummary.currentBalance,
+        ledgerSummary.currentBalanceSide,
       ),
       icon: WalletCards,
-      valueClassName: balanceToneClass,
-      accentClassName: "bg-white/80 text-primary-700 ring-1 ring-primary-100",
     },
     {
       key: "debit",
       label: t("ledger.totalDebit"),
-      value: formatCurrency(ledgerSummary.totalDebit, {
-        symbol: t("currency.symbol"),
-      }),
+      value: formatCardMoney(ledgerSummary.totalDebit),
       icon: ArrowDownLeft,
-      valueClassName: "text-rose-700 dark:text-rose-300",
-      accentClassName:
-        "bg-rose-50 text-rose-700 ring-1 ring-rose-100 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-900/40",
     },
     {
       key: "credit",
       label: t("ledger.totalCredit"),
-      value: formatCurrency(ledgerSummary.totalCredit, {
-        symbol: t("currency.symbol"),
-      }),
+      value: formatCardMoney(ledgerSummary.totalCredit),
       icon: ArrowUpRight,
-      valueClassName: "text-emerald-700 dark:text-emerald-300",
-      accentClassName:
-        "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-900/40",
     },
     {
       key: "entries",
       label: t("ledger.totalEntries"),
-      value: String(ledgerSummary.entries),
+      value:
+        ledgerSummary.entries === null ? "-" : String(ledgerSummary.entries),
       icon: ScrollText,
-      valueClassName: "text-ink",
-      accentClassName:
-        "bg-secondary-100 text-ink-light ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700",
     },
   ];
+
+  // All parties only: what the shop is owed and what it owes, across parties.
+  const partySplitCards = selectedPartyId
+    ? []
+    : [
+        {
+          key: "receivable",
+          label: t("ledger.toReceive"),
+          value: formatCardMoney(ledgerSummary.receivable),
+          hint: formatPartiesHint(ledgerSummary.receivableParties),
+          icon: ArrowDownLeft,
+          tone: "success",
+        },
+        {
+          key: "payable",
+          label: t("ledger.toPay"),
+          value: formatCardMoney(ledgerSummary.payable),
+          hint: formatPartiesHint(ledgerSummary.payableParties),
+          icon: ArrowUpRight,
+          tone: "danger",
+        },
+      ];
 
   const applyLedgerQuery = useCallback(
     (patch) => {
@@ -3040,6 +3100,14 @@ export default function Reports() {
       if (!partyChanged && !datesChanged && !orderChanged) return;
 
       setLedgerLoading(true);
+      if (partyChanged || datesChanged) {
+        // New scope: drop the earlier cards instead of showing stale numbers
+        // while the new stats load.
+        setLedger((prev) => ({ ...prev, stats: null }));
+      }
+      if (partyChanged && !nextPartyId) {
+        forceLedgerFetchRef.current = true;
+      }
       if (partyChanged) {
         setSelectedPartyId(nextPartyId);
         if (patch.partyOption !== undefined) {
@@ -3097,6 +3165,19 @@ export default function Reports() {
   };
 
   const handleDownloadExcel = () => {
+    const openingCsvRow = openingLine
+      ? [
+          "",
+          t("ledger.openingBalanceBf"),
+          "",
+          "",
+          ...(hasStatementNotes ? [""] : []),
+          "",
+          "",
+          "",
+          formatCardBalance(openingLine.balance, openingLine.balanceSide),
+        ]
+      : null;
     const rows = [
       [t("ledger.statementTitle")],
       [t("ledger.party"), selectedPartyLabel],
@@ -3104,24 +3185,29 @@ export default function Reports() {
       ["Exported", dayjs().format("D MMM YYYY, HH:mm")],
       [],
       [
-        balanceLabel,
-        formatDrCrBalance(ledgerSummary.currentBalance, (amount) =>
-          formatCurrency(amount, { symbol: t("currency.symbol") }),
+        t("ledger.openingBalance"),
+        formatCardBalance(
+          ledgerSummary.openingBalance,
+          ledgerSummary.openingBalanceSide,
         ),
       ],
       [
-        t("ledger.totalDebit"),
-        formatCurrency(ledgerSummary.totalDebit, {
-          symbol: t("currency.symbol"),
-        }),
+        balanceLabel,
+        formatCardBalance(
+          ledgerSummary.currentBalance,
+          ledgerSummary.currentBalanceSide,
+        ),
       ],
+      [t("ledger.totalDebit"), formatCardMoney(ledgerSummary.totalDebit)],
+      [t("ledger.totalCredit"), formatCardMoney(ledgerSummary.totalCredit)],
       [
-        t("ledger.totalCredit"),
-        formatCurrency(ledgerSummary.totalCredit, {
-          symbol: t("currency.symbol"),
-        }),
+        t("ledger.totalEntries"),
+        ledgerSummary.entries === null ? "-" : ledgerSummary.entries,
       ],
-      [t("ledger.totalEntries"), ledgerSummary.entries],
+      ...partySplitCards.map((card) => [
+        card.label,
+        [card.value, card.hint].filter(Boolean).join(" - "),
+      ]),
       [],
       [
         t("common.date"),
@@ -3134,6 +3220,7 @@ export default function Reports() {
         t("ledger.credit"),
         t("ledger.runningBalance"),
       ],
+      ...(openingLine?.position === "top" ? [openingCsvRow] : []),
       ...statementRows.map((row) => [
         formatStatementDate(row.date),
         row.referenceDisplay,
@@ -3153,6 +3240,7 @@ export default function Reports() {
           formatCurrency(amount, { symbol: t("currency.symbol") }),
         ),
       ]),
+      ...(openingLine?.position === "bottom" ? [openingCsvRow] : []),
       ...(ledger.totals && statementRows.length
         ? [
             [
@@ -3765,6 +3853,8 @@ export default function Reports() {
               showParty={showStatementParty}
               getBalanceToneClass={getBalanceToneClass}
               totals={ledger.totals || null}
+              openingLine={openingLine}
+              partySplitCards={partySplitCards}
             />
 
             {/* Screen UI Block */}
@@ -3874,6 +3964,24 @@ export default function Reports() {
                     />
                   ))}
                 </div>
+                {partySplitCards.length ? (
+                  <div
+                    className="grid grid-cols-2 gap-3 lg:gap-4"
+                    data-testid="ledger-party-split-cards"
+                  >
+                    {partySplitCards.map((card) => (
+                      <StatsCard
+                        key={card.key}
+                        title={card.label}
+                        value={card.value}
+                        hint={card.hint}
+                        icon={card.icon}
+                        tone={card.tone}
+                        size="sm"
+                      />
+                    ))}
+                  </div>
+                ) : null}
 
                 {/* Transactions Table */}
                 <div className="card space-y-4">
@@ -3888,6 +3996,7 @@ export default function Reports() {
                         formatMoney={formatMoney}
                         getBalanceToneClass={getBalanceToneClass}
                         totals={ledger.totals || null}
+                        openingLine={openingLine}
                         isBusy={isLedgerBusy}
                         onToggleSort={() => {
                           applyLedgerQuery({
