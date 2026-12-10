@@ -138,6 +138,40 @@ export function normalizeLedgerRow(row = {}) {
 }
 
 /**
+ * Party ledger balance as an accountant reads it, in the shop's own books:
+ * Debit (sale, payment-out) minus Credit (purchase, payment-in). A party who
+ * owes the shop is "Dr", one the shop owes is "Cr". The backend's
+ * runningBalance has the opposite sign (positive = shop owes the party), so it
+ * is flipped here; the number itself never changes, only how it is written.
+ *
+ * @param {number | null | undefined} runningBalance
+ * @returns {{ amount: number, side: 'Dr' | 'Cr' | '' } | null}
+ */
+export function toDrCrBalance(runningBalance) {
+  const value = toNullableNumber(runningBalance);
+  if (value === null) return null;
+  const drMinusCr = Math.round(-value * 100) / 100;
+  if (drMinusCr > 0) return { amount: drMinusCr, side: 'Dr' };
+  if (drMinusCr < 0) return { amount: -drMinusCr, side: 'Cr' };
+  return { amount: 0, side: '' };
+}
+
+/**
+ * Write a running balance as "1,000 Dr" / "1,000 Cr" with the given money
+ * formatter. A missing balance returns an empty string.
+ *
+ * @param {number | null | undefined} runningBalance
+ * @param {(amount: number) => string} formatMoney
+ * @returns {string}
+ */
+export function formatDrCrBalance(runningBalance, formatMoney) {
+  const balance = toDrCrBalance(runningBalance);
+  if (!balance) return '';
+  const money = formatMoney(balance.amount);
+  return balance.side ? `${money} ${balance.side}` : money;
+}
+
+/**
  * Format a ledger statement note for display.
  * Opening-balance system notes are localized when a translator is provided.
  *

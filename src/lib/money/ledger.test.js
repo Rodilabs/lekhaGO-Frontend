@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatLedgerNote, normalizeLedgerReportResponse, normalizeLedgerRow } from './ledger';
+import {
+  formatDrCrBalance,
+  formatLedgerNote,
+  normalizeLedgerReportResponse,
+  normalizeLedgerRow,
+  toDrCrBalance,
+} from './ledger';
 
 describe('ledger helpers', () => {
   it('preserves backend debit, credit, and running balance values as-is', () => {
@@ -141,5 +147,20 @@ describe('ledger helpers', () => {
       key === 'parties.openingBalanceNote' ? 'Opening Balance' : key
     ))).toBe('Opening Balance');
     expect(formatLedgerNote('Paid in cash')).toBe('Paid in cash');
+  });
+
+  it('writes the running balance as Dr − Cr: a party who owes the shop is Dr', () => {
+    // Sale 1,000 (Debit) → backend runningBalance -1000 → 1,000 Dr.
+    expect(toDrCrBalance(-1000)).toEqual({ amount: 1000, side: 'Dr' });
+    // Purchase 500 (Credit) → backend runningBalance 500 → 500 Cr.
+    expect(toDrCrBalance(500)).toEqual({ amount: 500, side: 'Cr' });
+    expect(toDrCrBalance(0)).toEqual({ amount: 0, side: '' });
+    expect(toDrCrBalance(null)).toBeNull();
+
+    const money = (amount) => `Rs ${amount.toLocaleString('en-US')}`;
+    expect(formatDrCrBalance(-1000, money)).toBe('Rs 1,000 Dr');
+    expect(formatDrCrBalance(250.5, money)).toBe('Rs 250.5 Cr');
+    expect(formatDrCrBalance(0, money)).toBe('Rs 0');
+    expect(formatDrCrBalance(undefined, money)).toBe('');
   });
 });
