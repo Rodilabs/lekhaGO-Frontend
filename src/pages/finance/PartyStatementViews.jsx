@@ -24,6 +24,7 @@ import {
   balanceSideSign,
   formatDrCrBalance,
   formatSidedBalance,
+  normalizeBalanceSide,
 } from "../../lib/money/ledger";
 
 const STATEMENT_COL_SPAN = 6;
@@ -77,8 +78,44 @@ export function StatementParticulars({ row, showParty, hideType = false }) {
   );
 }
 
-function StatementMoney({ value, formatMoney, className = "" }) {
+/**
+ * Amount with its Dr / Cr side, e.g. "Rs 1,20,000.00 Dr". On paper there is
+ * no tooltip, so the amount must never be cut to "...": the side drops to its
+ * own line when the column is too narrow, and a very long number wraps.
+ */
+function PrintAmount({ text, side, className = "" }) {
+  return (
+    <span
+      className={`party-statement-print-amount block w-full text-right tabular-nums ${className}`}
+    >
+      <span className="party-statement-print-number">{text}</span>
+      {side ? (
+        <>
+          {" "}
+          <span className="party-statement-print-side">{side}</span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+function StatementMoney({
+  value,
+  formatMoney,
+  className = "",
+  side = "",
+  printMode = false,
+}) {
   const amount = Number(value || 0);
+  if (amount !== 0 && printMode) {
+    return (
+      <PrintAmount
+        text={formatMoney(Math.abs(amount))}
+        side={side}
+        className={className}
+      />
+    );
+  }
   if (amount !== 0) {
     // Numbers stay on one line, right-clipped inside their own cell
     // so Debit / Credit / Balance never overlap each other.
@@ -103,34 +140,26 @@ function StatementMoney({ value, formatMoney, className = "" }) {
 
 /**
  * Running balance across every party (balance + balanceSide), e.g.
- * "Rs 2,000.00 Cr". When the list mixes parties, that row's own party
- * balance sits under it as a small grey line.
+ * "Rs 2,000.00 Cr". One balance per row only.
  */
-function StatementBalance({ row, showParty, formatMoney, align = "right" }) {
+function StatementBalance({ row, formatMoney, printMode = false }) {
   const text = formatSidedBalance(row.balance, row.balanceSide, formatMoney);
-  const partyText =
-    showParty && row.partyBalance !== null && row.partyBalance !== undefined
-      ? formatSidedBalance(row.partyBalance, row.partyBalanceSide, formatMoney)
-      : "";
-  const alignClass = align === "right" ? "text-right" : "";
+  if (!text) return null;
+  if (printMode) {
+    return (
+      <PrintAmount
+        text={formatMoney(Math.abs(Number(row.balance)))}
+        side={normalizeBalanceSide(row.balanceSide)}
+      />
+    );
+  }
   return (
-    <>
-      <span
-        className={`block w-full max-w-full truncate whitespace-nowrap tabular-nums ${alignClass}`}
-        title={text}
-      >
-        {text}
-      </span>
-      {partyText ? (
-        <span
-          className={`block w-full max-w-full truncate whitespace-nowrap text-[11px] font-normal tabular-nums text-secondary-500 ${alignClass}`}
-          title={partyText}
-          data-testid="ledger-party-balance"
-        >
-          {partyText}
-        </span>
-      ) : null}
-    </>
+    <span
+      className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums"
+      title={text}
+    >
+      {text}
+    </span>
   );
 }
 
@@ -138,7 +167,13 @@ function StatementBalance({ row, showParty, formatMoney, align = "right" }) {
  * Bottom row of the statement table: totals over every row matching the
  * filters (from the API), not only the rows on this page.
  */
-function StatementTotalsRow({ t, totals, formatMoney, getBalanceToneClass }) {
+function StatementTotalsRow({
+  t,
+  totals,
+  formatMoney,
+  getBalanceToneClass,
+  printMode = false,
+}) {
   if (!totals) return null;
   return (
     <tfoot>
@@ -150,17 +185,36 @@ function StatementTotalsRow({ t, totals, formatMoney, getBalanceToneClass }) {
           {t("common.total")}
         </td>
         <td className="party-statement-col-money py-2 pl-2 text-right text-rose-700">
-          <StatementMoney value={totals.debit} formatMoney={formatMoney} />
+          <StatementMoney
+            value={totals.debit}
+            formatMoney={formatMoney}
+            side="Dr"
+            printMode={printMode}
+          />
         </td>
         <td className="party-statement-col-money py-2 pl-2 text-right text-emerald-700">
-          <StatementMoney value={totals.credit} formatMoney={formatMoney} />
+          <StatementMoney
+            value={totals.credit}
+            formatMoney={formatMoney}
+            side="Cr"
+            printMode={printMode}
+          />
         </td>
         <td
           className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(balanceSideSign(totals.balanceSide))}`}
         >
-          <span className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums">
-            {formatSidedBalance(totals.balance, totals.balanceSide, formatMoney)}
-          </span>
+          {printMode ? (
+            totals.balance === null || totals.balance === undefined ? null : (
+              <PrintAmount
+                text={formatMoney(Math.abs(Number(totals.balance)))}
+                side={normalizeBalanceSide(totals.balanceSide)}
+              />
+            )
+          ) : (
+            <span className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums">
+              {formatSidedBalance(totals.balance, totals.balanceSide, formatMoney)}
+            </span>
+          )}
         </td>
       </tr>
     </tfoot>
@@ -258,18 +312,28 @@ function StatementTableRow({
         )}
       </td>
       <td className="party-statement-col-money py-2 pl-2 text-right text-rose-700">
-        <StatementMoney value={row.debit} formatMoney={formatMoney} />
+        <StatementMoney
+          value={row.debit}
+          formatMoney={formatMoney}
+          side="Dr"
+          printMode={printMode}
+        />
       </td>
       <td className="party-statement-col-money py-2 pl-2 text-right text-emerald-700">
-        <StatementMoney value={row.credit} formatMoney={formatMoney} />
+        <StatementMoney
+          value={row.credit}
+          formatMoney={formatMoney}
+          side="Cr"
+          printMode={printMode}
+        />
       </td>
       <td
         className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(balanceSideSign(row.balanceSide))}`}
       >
         <StatementBalance
           row={row}
-          showParty={showParty}
           formatMoney={formatMoney}
+          printMode={printMode}
         />
       </td>
     </tr>
@@ -380,6 +444,7 @@ export function PartyStatementPrintSheet({
                 totals={totals}
                 formatMoney={formatMoney}
                 getBalanceToneClass={getBalanceToneClass}
+                printMode
               />
             ) : null}
           </table>
@@ -391,7 +456,7 @@ export function PartyStatementPrintSheet({
                 {balanceLabel}
               </p>
               <p
-                className={`mt-1 whitespace-nowrap text-sm font-semibold tabular-nums ${balanceToneClass}`}
+                className={`mt-1 text-sm font-semibold tabular-nums [overflow-wrap:anywhere] ${balanceToneClass}`}
               >
                 {formatDrCrBalance(ledgerSummary.currentBalance, formatMoney)}
               </p>
@@ -400,16 +465,16 @@ export function PartyStatementPrintSheet({
               <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
                 {t("ledger.totalDebit")}
               </p>
-              <p className="mt-1 whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
-                {formatMoney(ledgerSummary.totalDebit)}
+              <p className="mt-1 text-sm font-semibold tabular-nums [overflow-wrap:anywhere] text-ink">
+                {formatMoney(ledgerSummary.totalDebit)} Dr
               </p>
             </div>
             <div>
               <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
                 {t("ledger.totalCredit")}
               </p>
-              <p className="mt-1 whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
-                {formatMoney(ledgerSummary.totalCredit)}
+              <p className="mt-1 text-sm font-semibold tabular-nums [overflow-wrap:anywhere] text-ink">
+                {formatMoney(ledgerSummary.totalCredit)} Cr
               </p>
             </div>
             <div>
@@ -481,11 +546,7 @@ function StatementMobileCard({
           <dd
             className={`mt-0.5 font-semibold ${getBalanceToneClass(balanceSideSign(row.balanceSide))}`}
           >
-            <StatementBalance
-              row={row}
-              showParty={showParty}
-              formatMoney={formatMoney}
-            />
+            <StatementBalance row={row} formatMoney={formatMoney} />
           </dd>
         </div>
       </dl>
