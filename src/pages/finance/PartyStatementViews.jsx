@@ -20,6 +20,7 @@ function formatStatementDateBoth(value) {
   }
   return { ad: adText, bs: bsText };
 }
+import { formatDrCrBalance } from "../../lib/money/ledger";
 
 const STATEMENT_COL_SPAN = 6;
 
@@ -197,9 +198,9 @@ function StatementTableRow({
       >
         <span
           className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums"
-          title={formatMoney(row.runningBalance)}
+          title={formatDrCrBalance(row.runningBalance, formatMoney)}
         >
-          {formatMoney(row.runningBalance)}
+          {formatDrCrBalance(row.runningBalance, formatMoney)}
         </span>
       </td>
     </tr>
@@ -314,7 +315,7 @@ export function PartyStatementPrintSheet({
               <p
                 className={`mt-1 whitespace-nowrap text-sm font-semibold tabular-nums ${balanceToneClass}`}
               >
-                {formatMoney(Math.abs(ledgerSummary.currentBalance))}
+                {formatDrCrBalance(ledgerSummary.currentBalance, formatMoney)}
               </p>
             </div>
             <div>
@@ -403,7 +404,7 @@ function StatementMobileCard({
             className={`mt-0.5 font-semibold ${getBalanceToneClass(row.runningBalance)}`}
           >
             <span className="inline-block whitespace-nowrap tabular-nums">
-              {formatMoney(row.runningBalance)}
+              {formatDrCrBalance(row.runningBalance, formatMoney)}
             </span>
           </dd>
         </div>

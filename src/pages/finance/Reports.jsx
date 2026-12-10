@@ -49,7 +49,7 @@ import {
   hasPaymentTypeData,
 } from "../../lib/money/paymentType";
 import { printElement } from "../../lib/print/print";
-import { formatLedgerNote } from "../../lib/money/ledger";
+import { formatDrCrBalance, formatLedgerNote } from "../../lib/money/ledger";
 import {
   PartyStatementEntries,
   PartyStatementPrintSheet,
@@ -2979,9 +2979,9 @@ export default function Reports() {
     {
       key: "balance",
       label: balanceLabel,
-      value: formatCurrency(Math.abs(ledgerSummary.currentBalance), {
-        symbol: t("currency.symbol"),
-      }),
+      value: formatDrCrBalance(ledgerSummary.currentBalance, (amount) =>
+        formatCurrency(amount, { symbol: t("currency.symbol") }),
+      ),
       icon: WalletCards,
       valueClassName: balanceToneClass,
       accentClassName: "bg-white/80 text-primary-700 ring-1 ring-primary-100",
@@ -3101,9 +3101,9 @@ export default function Reports() {
       [],
       [
         balanceLabel,
-        formatCurrency(Math.abs(ledgerSummary.currentBalance), {
-          symbol: t("currency.symbol"),
-        }),
+        formatDrCrBalance(ledgerSummary.currentBalance, (amount) =>
+          formatCurrency(amount, { symbol: t("currency.symbol") }),
+        ),
       ],
       [
         t("ledger.totalDebit"),
@@ -3145,7 +3145,9 @@ export default function Reports() {
         row.credit > 0
           ? formatCurrency(row.credit, { symbol: t("currency.symbol") })
           : "",
-        formatCurrency(row.runningBalance, { symbol: t("currency.symbol") }),
+        formatDrCrBalance(row.runningBalance, (amount) =>
+          formatCurrency(amount, { symbol: t("currency.symbol") }),
+        ),
       ]),
     ];
     downloadCsv(`ledger-${dayjs().format("YYYY-MM-DD-HHmm")}.csv`, rows);
