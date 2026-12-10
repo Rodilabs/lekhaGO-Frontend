@@ -1,4 +1,25 @@
 import DateDisplay from "../../components/form/DateDisplay.jsx";
+import { adISOToBsParts, isValidAdISODate } from "../../lib/dates/nepaliDate";
+import dayjs from "../../lib/dates/datetime";
+
+/**
+ * A statement date in both calendars, e.g. "2025/07/16 (BS 2082-04-01)".
+ * Used by the printed sheet, where a hover tooltip cannot exist — both
+ * calendars must be written on the paper itself.
+ */
+function formatStatementDateBoth(value) {
+  if (!value) return "-";
+  const parsedAd = dayjs(value);
+  if (!parsedAd.isValid()) return String(value);
+  const adISO = parsedAd.format("YYYY-MM-DD");
+  const adText = parsedAd.format("DD/MM/YYYY");
+  let bsText = "";
+  if (isValidAdISODate(adISO)) {
+    const bs = adISOToBsParts(adISO);
+    if (bs) bsText = `BS ${bs.year}-${String(bs.month).padStart(2, "0")}-${String(bs.day).padStart(2, "0")}`;
+  }
+  return { ad: adText, bs: bsText };
+}
 
 const STATEMENT_COL_SPAN = 6;
 
@@ -127,6 +148,7 @@ function StatementTableRow({
   formatMoney,
   getBalanceToneClass,
   interactive = false,
+  printMode = false,
 }) {
   const isPaymentRow = row?.type === "payment_in" || row?.type === "payment_out";
   return (
@@ -134,7 +156,23 @@ function StatementTableRow({
       className={`align-top ${interactive ? "transition-colors hover:bg-mist/50 dark:hover:bg-slate-800/20" : ""}`}
     >
       <td className="party-statement-col-date whitespace-nowrap py-2 pr-2">
-        <DateDisplay date={row.date} format="DD/MM/YYYY" />
+        {printMode ? (
+          (() => {
+            const parts = formatStatementDateBoth(row.date);
+            return (
+              <span className="flex flex-col items-start leading-tight">
+                <span className="text-[11px]">{parts.ad}</span>
+                {parts.bs ? (
+                  <span className="text-[10px] text-secondary-500">
+                    {parts.bs}
+                  </span>
+                ) : null}
+              </span>
+            );
+          })()
+        ) : (
+          <DateDisplay date={row.date} format="DD/MM/YYYY" />
+        )}
       </td>
       <td className="party-statement-col-details py-2 pr-2">
         <StatementParticulars row={row} showParty={showParty} />
@@ -174,6 +212,7 @@ export function PartyStatementPrintSheet({
   biz,
   selectedPartyLabel,
   timeSpanLabel,
+  timeSpanLabelPrint,
   balanceLabel,
   balanceToneClass,
   ledgerSummary,
@@ -230,7 +269,7 @@ export function PartyStatementPrintSheet({
               {selectedPartyLabel}
             </p>
             <p className="mt-1 text-[11px] text-secondary-500">
-              {timeSpanLabel}
+              {timeSpanLabelPrint || timeSpanLabel}
             </p>
             <p
               className="mt-1.5 text-[11px] text-secondary-400"
@@ -259,6 +298,7 @@ export function PartyStatementPrintSheet({
                     showParty={showParty}
                     formatMoney={formatMoney}
                     getBalanceToneClass={getBalanceToneClass}
+                    printMode
                   />
                 ))
               )}

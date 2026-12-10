@@ -39,6 +39,7 @@ import { useI18n } from "../../lib/i18n.jsx";
 import { useAuth } from "../../lib/auth";
 import { useBusinessSettings } from "../../lib/business/businessSettings";
 import dayjs, { formatMaybeDate, todayISODate } from "../../lib/dates/datetime";
+import { adISOToBsParts } from "../../lib/dates/nepaliDate";
 import {
   normalizeLookupParty,
   toPartyLookupOption,
@@ -1908,6 +1909,23 @@ function formatStatementDate(value) {
   return parsed.isValid() ? parsed.format("DD/MM/YYYY") : value;
 }
 
+// Same date in AD and BS calendars, e.g. "16/07/2025 (BS 2082-04-01)".
+// Printed statements cannot rely on a hover tooltip, so both calendars go on
+// the paper itself.
+function formatStatementDateBoth(value) {
+  if (!value) return null;
+  const match = String(value).match(/^\d{4}-\d{2}-\d{2}/);
+  const dateStr = match ? match[0] : value;
+  const parsed = dayjs(dateStr);
+  if (!parsed.isValid()) return { ad: String(value) };
+  const adISO = parsed.format("YYYY-MM-DD");
+  const bs = adISOToBsParts(adISO);
+  const bsText = bs
+    ? `BS ${bs.year}-${String(bs.month).padStart(2, "0")}-${String(bs.day).padStart(2, "0")}`
+    : "";
+  return { ad: parsed.format("DD/MM/YYYY"), bs: bsText };
+}
+
 function formatLedgerText(value) {
   const text = String(value ?? "").trim();
   return text || "-";
@@ -2926,7 +2944,27 @@ export default function Reports() {
   const hasAnyFilter = hasActivePartyFilter || hasCustomDateFilter;
   const timeSpanLabel =
     ledgerFilters.from || ledgerFilters.to
-      ? `${t("ledger.from")}: ${formatStatementDate(ledgerFilters.from)}  ·  ${t("ledger.to")}: ${formatStatementDate(ledgerFilters.to)}`
+      ? `${t("ledger.from")}: ${formatStatementDateBoth(ledgerFilters.from)?.ad || "-"}  ·  ${t("ledger.to")}: ${formatStatementDateBoth(ledgerFilters.to)?.ad || "-"}`
+      : t("ledger.allTime");
+  // Printed sheet header: each date on its own line — AD on top, BS under it.
+  const timeSpanLabelPrint =
+    ledgerFilters.from || ledgerFilters.to
+      ? (() => {
+          const from = formatStatementDateBoth(ledgerFilters.from);
+          const to = formatStatementDateBoth(ledgerFilters.to);
+          return (
+            <span className="block space-y-0.5">
+              <span className="block">
+                {t("ledger.from")}: {from?.ad || "-"}
+                {from?.bs ? <span className="block text-[10px]">{from.bs}</span> : null}
+              </span>
+              <span className="block">
+                {t("ledger.to")}: {to?.ad || "-"}
+                {to?.bs ? <span className="block text-[10px]">{to.bs}</span> : null}
+              </span>
+            </span>
+          );
+        })()
       : t("ledger.allTime");
   const logoSrc = useMemo(() => {
     if (!biz?.logoUrl) return null;
@@ -3118,11 +3156,27 @@ export default function Reports() {
     printElement(printRef.current, {
       prepareClone: (clone) => {
         clone.classList.add("party-statement-print");
+        // Printed on — AD on top, BS on a second line beneath it.
+        const adText = now.format("DD/MM/YYYY, HH:mm");
+        const adDateText = now.format("DD/MM/YYYY");
+        const bs = adISOToBsParts(now.format("YYYY-MM-DD"));
+        const bsText = bs
+          ? `BS ${bs.year}-${String(bs.month).padStart(2, "0")}-${String(bs.day).padStart(2, "0")}`
+          : "";
+        const appendBsLine = (node, fallback) => {
+          node.textContent = fallback;
+          if (bsText) {
+            const bsLine = document.createElement("span");
+            bsLine.className = "block text-[10px]";
+            bsLine.textContent = bsText;
+            node.appendChild(bsLine);
+          }
+        };
         clone.querySelectorAll("[data-printed-at]").forEach((node) => {
-          node.textContent = now.format("D MMM YYYY, HH:mm");
+          appendBsLine(node, adText);
         });
         clone.querySelectorAll("[data-printed-date]").forEach((node) => {
-          node.textContent = now.format("D MMM YYYY");
+          appendBsLine(node, adDateText);
         });
       },
     });
@@ -3672,6 +3726,7 @@ export default function Reports() {
               biz={biz}
               selectedPartyLabel={selectedPartyLabel}
               timeSpanLabel={timeSpanLabel}
+              timeSpanLabelPrint={timeSpanLabelPrint}
               balanceLabel={balanceLabel}
               balanceToneClass={balanceToneClass}
               ledgerSummary={ledgerSummary}

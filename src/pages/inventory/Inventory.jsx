@@ -2615,6 +2615,25 @@ export default function Inventory() {
                         />
                       </div>
                     </div>
+                    <div>
+                      <label className="label" htmlFor="inventory-batch-number">
+                        {t("inventory.batchNumber") || "Batch No."}
+                      </label>
+                      <input
+                        id="inventory-batch-number"
+                        name="batchNumber"
+                        className="input-compact mt-1 h-11 w-full"
+                        value={form.batchNumber}
+                        onChange={handleFormChange}
+                        placeholder={
+                          t("inventory.batchNumberPlaceholder") || "Eg. LOT-A12"
+                        }
+                      />
+                      <p className="mt-1 text-xs text-secondary-500">
+                        {t("inventory.batchOpeningStockHint") ||
+                          `This opening lot holds the full opening stock (${form.openingStock || 0}).`}
+                      </p>
+                    </div>
                   </div>
                 ) : null}
 
