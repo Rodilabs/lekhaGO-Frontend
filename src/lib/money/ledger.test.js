@@ -79,6 +79,27 @@ describe('ledger helpers', () => {
     expect(normalizeLedgerRow({ id: 'row-missing' }).balance).toBeNull();
   });
 
+  it('falls back to runningBalance when the API sends no balance', () => {
+    // runningBalance: negative = party owes the shop (Dr), positive = Cr.
+    const owes = normalizeLedgerRow({ id: 'r1', type: 'sale', runningBalance: -473106 });
+    expect(owes.balance).toBe(473106);
+    expect(owes.balanceSide).toBe('Dr');
+    expect(formatSidedBalance(owes.balance, owes.balanceSide, (v) => `Rs ${v}`)).toBe('Rs 473106 Dr');
+
+    const owed = normalizeLedgerRow({ id: 'r2', type: 'purchase', runningBalance: 2000 });
+    expect(owed.balance).toBe(-2000);
+    expect(owed.balanceSide).toBe('Cr');
+
+    const settled = normalizeLedgerRow({ id: 'r3', runningBalance: 0 });
+    expect(settled.balance).toBe(0);
+    expect(settled.balanceSide).toBe('');
+
+    // The new field wins when both are sent.
+    const both = normalizeLedgerRow({ id: 'r4', runningBalance: 999, balance: 5000, balanceSide: 'Dr' });
+    expect(both.balance).toBe(5000);
+    expect(both.balanceSide).toBe('Dr');
+  });
+
   it('keeps payment rows on their natural side', () => {
     const paymentIn = normalizeLedgerRow({
       id: 'row-pay-in',

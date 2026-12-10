@@ -112,6 +112,20 @@ export function normalizeLedgerRow(row = {}) {
   const entryType = String(row?.type || '').trim();
   const totalAmount = toNumber(row?.totalAmount ?? row?.total_amount);
   const rowAmount = toNumber(row?.amount);
+  const runningBalance = toNullableNumber(row?.runningBalance);
+  const sentBalance = toNullableNumber(row?.balance);
+  // Some ledger responses only send the older runningBalance (positive = shop
+  // owes the party). Without a fallback the Balance column comes out blank,
+  // so derive balance + side from it when the new fields are missing.
+  const fallbackBalance = sentBalance === null ? toDrCrBalance(runningBalance) : null;
+  const balance = sentBalance !== null
+    ? sentBalance
+    : fallbackBalance
+      ? (fallbackBalance.side === 'Cr' ? -fallbackBalance.amount : fallbackBalance.amount)
+      : null;
+  const balanceSide = sentBalance !== null
+    ? normalizeBalanceSide(row?.balanceSide)
+    : fallbackBalance?.side || '';
 
   return {
     ...row,
@@ -128,9 +142,9 @@ export function normalizeLedgerRow(row = {}) {
     amount: rowAmount,
     debit: toNumber(row?.debit),
     credit: toNumber(row?.credit),
-    runningBalance: toNullableNumber(row?.runningBalance),
-    balance: toNullableNumber(row?.balance),
-    balanceSide: normalizeBalanceSide(row?.balanceSide),
+    runningBalance,
+    balance,
+    balanceSide,
     partyBalance: toNullableNumber(row?.partyBalance),
     partyBalanceSide: normalizeBalanceSide(row?.partyBalanceSide),
     paymentType: {

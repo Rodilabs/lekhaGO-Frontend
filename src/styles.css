@@ -270,6 +270,37 @@ thead th,
   text-overflow: ellipsis;
 }
 
+/* Printed sheet: paper has no tooltip, so amounts are never cut to "...".
+   Money columns get more room, the Dr / Cr side drops to its own line when
+   needed, and only a very long number breaks inside itself. */
+.party-statement-sheet .party-statement-col-date {
+  width: 11%;
+}
+.party-statement-sheet .party-statement-col-details {
+  width: 20%;
+}
+.party-statement-sheet .party-statement-col-note {
+  width: 14%;
+}
+.party-statement-sheet .party-statement-col-money,
+.party-statement-sheet .party-statement-table td.party-statement-col-money,
+.party-statement-sheet .party-statement-table th.party-statement-col-money {
+  width: 18.33%;
+  white-space: normal;
+  overflow: visible;
+}
+.party-statement-sheet .party-statement-col-money > span {
+  overflow: visible;
+  text-overflow: clip;
+}
+.party-statement-print-amount {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.party-statement-print-side {
+  white-space: nowrap;
+}
+
 .print-template {
   display: none;
 }

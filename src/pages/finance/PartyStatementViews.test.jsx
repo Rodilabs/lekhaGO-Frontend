@@ -114,6 +114,72 @@ describe('StatementParticulars', () => {
   });
 });
 
+describe('PartyStatementPrintSheet amounts', () => {
+  const t = (key) => key;
+  const formatMoney = (value) =>
+    `Rs ${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const baseRow = {
+    noteDisplay: '',
+    paymentDisplay: { label: '-', balanceText: '' },
+    typeMeta: { label: 'Entry', className: '' },
+    partyDisplay: '-',
+  };
+
+  const renderSheet = () =>
+    render(
+      <PartyStatementPrintSheet
+        t={t}
+        logoSrc={null}
+        biz={{ companyName: 'Test Shop' }}
+        selectedPartyLabel="Test Party"
+        timeSpanLabel="All time"
+        balanceLabel="Current balance"
+        balanceToneClass=""
+        ledgerSummary={{ currentBalance: -123456789, totalDebit: 987654321.5, totalCredit: 864197532.5, entries: 2 }}
+        formatMoney={formatMoney}
+        statementRows={[
+          { ...baseRow, id: '1', type: 'sale', date: '2026-01-01', referenceDisplay: 'SAL-1', debit: 987654321.5, credit: 0, balance: 987654321.5, balanceSide: 'Dr' },
+          { ...baseRow, id: '2', type: 'payment_in', date: '2026-01-02', referenceDisplay: 'REC-1', debit: 0, credit: 864197532.5, balance: 123456789, balanceSide: 'Dr' },
+        ]}
+        showParty={false}
+        getBalanceToneClass={() => ''}
+        totals={{ debit: 987654321.5, credit: 864197532.5, balance: 123456789, balanceSide: 'Dr' }}
+      />,
+    );
+
+  it('writes every amount in full with Dr / Cr and never truncates it', () => {
+    const { container } = renderSheet();
+    const sheet = container.querySelector('.party-statement-sheet');
+    const rows = [...sheet.querySelectorAll('tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => td.textContent),
+    );
+    expect(rows[0][3]).toBe('Rs 987,654,321.50 Dr');
+    expect(rows[0][4]).toBe('-');
+    expect(rows[0][5]).toBe('Rs 987,654,321.50 Dr');
+    expect(rows[1][3]).toBe('-');
+    expect(rows[1][4]).toBe('Rs 864,197,532.50 Cr');
+    expect(rows[1][5]).toBe('Rs 123,456,789.00 Dr');
+
+    const totals = [...sheet.querySelectorAll('tfoot td')].map((td) => td.textContent);
+    expect(totals.slice(1)).toEqual([
+      'Rs 987,654,321.50 Dr',
+      'Rs 864,197,532.50 Cr',
+      'Rs 123,456,789.00 Dr',
+    ]);
+
+    sheet.querySelectorAll('td.party-statement-col-money span').forEach((node) => {
+      expect(node.className).not.toMatch(/\btruncate\b/);
+    });
+  });
+
+  it('labels the summary debit and credit totals with Dr / Cr', () => {
+    const { container } = renderSheet();
+    const totalsGrid = container.querySelector('.party-statement-sheet .border-t.bg-mist .grid');
+    expect(within(totalsGrid).getByText('Rs 987,654,321.50 Dr')).toBeTruthy();
+    expect(within(totalsGrid).getByText('Rs 864,197,532.50 Cr')).toBeTruthy();
+  });
+});
+
 describe('PartyStatementEntries balances and totals', () => {
   const t = (key) => key;
   const formatMoney = (value) =>
@@ -147,7 +213,7 @@ describe('PartyStatementEntries balances and totals', () => {
       />,
     );
 
-  it('shows the carried-forward balance with Dr / Cr, not runningBalance, and the party balance under it', () => {
+  it('shows one carried-forward balance with Dr / Cr, not runningBalance, and no party balance line', () => {
     const { container } = renderEntries();
     const table = container.querySelector('table');
     const bodyRows = [...table.querySelectorAll('tbody tr')];
@@ -157,9 +223,8 @@ describe('PartyStatementEntries balances and totals', () => {
     expect(balanceOf(bodyRows[0]).textContent).not.toContain('999');
     expect(balanceOf(bodyRows[2]).querySelector('span').textContent).toBe('Rs 2,000.00 Cr');
     expect(balanceOf(bodyRows[2]).textContent).not.toContain('-');
-    expect(
-      within(balanceOf(bodyRows[2])).getByTestId('ledger-party-balance').textContent,
-    ).toBe('Rs 7,000.00 Cr');
+    expect(balanceOf(bodyRows[2]).textContent).toBe('Rs 2,000.00 Cr');
+    expect(container.querySelector('[data-testid="ledger-party-balance"]')).toBeNull();
   });
 
   it('shows both debit and credit on a paid expense, and "-" only for zero', () => {
@@ -187,9 +252,8 @@ describe('PartyStatementEntries balances and totals', () => {
     expect(screen.getByTestId('ledger-totals-mobile')).toBeTruthy();
   });
 
-  it('hides the party line for a single party and the totals row when there are no totals', () => {
+  it('hides the totals row when there are no totals', () => {
     const { container } = renderEntries({ showParty: false, totals: null });
-    expect(container.querySelector('[data-testid="ledger-party-balance"]')).toBeNull();
     expect(container.querySelector('tfoot')).toBeNull();
     expect(container.querySelector('[data-testid="ledger-totals-mobile"]')).toBeNull();
   });
