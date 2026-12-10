@@ -162,6 +162,19 @@ const EMPTY_EXPENSE_CATEGORY_ANALYTICS = Object.freeze({
   breakdown: [],
 });
 
+// Purchases scoped to the Purchase & Expense tab's own date range, so the
+// new overview cards move with that tab's date pickers.
+const EMPTY_PURCHASE_OVERVIEW = Object.freeze({
+  totals: { ...EMPTY_METRIC_TOTALS, cashPaid: 0 },
+  series: [],
+  outgoingSeries: [],
+  ranking: [],
+  limitedCount: 0,
+  // Server-side total bills in range (before the limit=500 cap), so the UI
+  // can say "showing N of M" when the list is truncated.
+  fullCount: 0,
+});
+
 function asNumber(value) {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -1197,6 +1210,374 @@ function PopularRankingCard({
   );
 }
 
+function PurchaseExpenseOverviewSection({
+  purchases,
+  purchaseSeries,
+  purchaseRanking = [],
+  expenses,
+  outgoingSeries,
+  combinedTotal,
+  loading,
+  error,
+  onRetry,
+  t,
+  formatMoney,
+  formatCompactMoney,
+  caption,
+  rangeHint,
+  filterCard,
+}) {
+  const purchaseChartData = (
+    Array.isArray(purchaseSeries) ? purchaseSeries : []
+  )
+    .filter((row) => Number(row?.total || 0) > 0)
+    .slice(0, 8)
+    .map((row) => ({
+      name: String(row?.label || row?.key || ""),
+      value: Number(row?.total || 0),
+    }));
+  const hasPurchaseRows = purchaseChartData.length > 0;
+  const showEmpty =
+    !loading &&
+    !error &&
+    !hasPurchaseRows &&
+    asNumber(purchases?.total) <= 0 &&
+    asNumber(expenses?.total) <= 0;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h3 className="font-serif text-2xl text-ink">
+          {t("analytics.purchaseAndExpense")}
+        </h3>
+        <p className="mt-1 text-sm text-secondary-500">
+          {t("analytics.purchaseExpenseSubtitle")}
+        </p>
+        {rangeHint ? (
+          <p className="mt-1 text-xs text-secondary-400">{rangeHint}</p>
+        ) : null}
+      </div>
+
+      {filterCard ? filterCard : null}
+
+      {error && !loading ? (
+        <div className="card space-y-4">
+          <Notice title={error} tone="error" />
+          <div>
+            <button className="btn-secondary" type="button" onClick={onRetry}>
+              {t("common.retry")}
+            </button>
+          </div>
+        </div>
+      ) : showEmpty ? (
+        <div className="card">
+          <p className="text-sm text-secondary-500">
+            {t("analytics.noSeries")}
+          </p>
+        </div>
+      ) : (
+        <ReportResultsShell loading={loading} t={t} className="space-y-6">
+          <div className={STATS_GRID_CLASS}>
+            <StatsCard
+              title={t("analytics.purchaseBills")}
+              value={formatMoney(purchases?.total)}
+              icon={ShoppingCart}
+              tone="default"
+            >
+              <div className="mt-2 space-y-1 text-xs text-secondary-500">
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.purchaseCount")}</span>
+                  <span className="font-medium text-ink">
+                    {formatQuantityValue(purchases?.count)}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.paid")}</span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(purchases?.cashPaid)}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.pending")}</span>
+                  <span className="font-medium text-rose-600 dark:text-rose-400">
+                    {formatMoney(purchases?.pending)}
+                  </span>
+                </p>
+              </div>
+            </StatsCard>
+
+            <StatsCard
+              title={t("analytics.expenses")}
+              value={formatMoney(expenses?.total)}
+              icon={Wallet}
+              tone="info"
+            >
+              <div className="mt-2 space-y-1 text-xs text-secondary-500">
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.expenseCount")}</span>
+                  <span className="font-medium text-ink">
+                    {formatQuantityValue(expenses?.count)}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.paid")}</span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(expenses?.cashPaid)}
+                  </span>
+                </p>
+                <p className="flex items-center justify-between gap-3">
+                  <span>{t("analytics.pending")}</span>
+                  <span className="font-medium text-rose-600 dark:text-rose-400">
+                    {formatMoney(expenses?.pending)}
+                  </span>
+                </p>
+              </div>
+            </StatsCard>
+
+            <StatsCard
+              title={t("analytics.combinedOutgoing")}
+              value={formatMoney(combinedTotal)}
+              icon={TrendingDown}
+              tone="default"
+              hint={t("analytics.combinedOutgoingHint")}
+            />
+          </div>
+
+          <div className="grid gap-6 xl:grid-cols-2">
+            <BarGraph
+              title={t("analytics.purchaseTrend")}
+              caption={caption}
+              data={Array.isArray(purchaseSeries) ? purchaseSeries : []}
+              nameKey="label"
+              bars={[
+                {
+                  dataKey: "paid",
+                  label: t("analytics.paid"),
+                  color: "#f59e0b",
+                },
+                {
+                  dataKey: "pending",
+                  label: t("analytics.pending"),
+                  color: "#f97316",
+                },
+              ]}
+              valueFormatter={formatMoney}
+              axisFormatter={formatCompactMoney}
+            />
+            <BarGraph
+              title={t("analytics.outgoingTrend")}
+              caption={caption}
+              data={Array.isArray(outgoingSeries) ? outgoingSeries : []}
+              nameKey="label"
+              bars={[
+                {
+                  dataKey: "paid",
+                  label: t("analytics.paid"),
+                  color: "#d97706",
+                },
+                {
+                  dataKey: "pending",
+                  label: t("analytics.pending"),
+                  color: "#f97316",
+                },
+              ]}
+              valueFormatter={formatMoney}
+              axisFormatter={formatCompactMoney}
+            />
+          </div>
+
+          {hasPurchaseRows ? (
+            <div className="grid gap-6 xl:grid-cols-3">
+              <div className="card xl:col-span-1">
+                <h4 className="font-serif text-xl text-ink">
+                  {t("analytics.purchaseBills")}
+                </h4>
+                <p className="mt-1 text-sm text-secondary-500">
+                  {t("analytics.purchaseChartSubtitle")}
+                </p>
+                <div className="mt-4 h-[320px]">
+                  <PieChart
+                    data={purchaseChartData}
+                    height={320}
+                    valueFormatter={formatMoney}
+                  />
+                </div>
+              </div>
+
+              <div className="card xl:col-span-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-serif text-xl text-ink">
+                      {t("analytics.purchaseRanking")}
+                    </h4>
+                    <p className="mt-1 text-sm text-secondary-500">
+                      {t("analytics.purchaseRankingSubtitle")}
+                    </p>
+                  </div>
+                  <span className="text-xs text-secondary-500">
+                    {formatQuantityValue(purchaseRanking.length)}{" "}
+                    {t("analytics.points")}
+                  </span>
+                </div>
+
+                {purchaseRanking.length === 0 ? (
+                  <p className="mt-4 text-sm text-secondary-500">
+                    {t("analytics.noPurchaseRanking")}
+                  </p>
+                ) : (
+                  <div className="mt-4 max-h-[510px] space-y-3 overflow-y-auto pr-1">
+                    {purchaseRanking.map((row) => (
+                      <div
+                        key={`${row.supplierKey}-${row.rank}`}
+                        className="rounded-3xl border border-secondary-200/70 bg-mist/70 p-4 dark:border-slate-800/70 dark:bg-slate-900/40"
+                      >
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-3">
+                              <span className="inline-flex h-9 min-w-9 items-center justify-center rounded-full bg-white text-xs font-semibold text-secondary-500 shadow-sm dark:bg-slate-950 dark:text-secondary-300">
+                                #{row.rank}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-base font-semibold text-ink">
+                                  {row.supplierName ||
+                                    t("analytics.unknownSupplier")}
+                                </p>
+                                <p className="mt-1 text-xs text-secondary-500">
+                                  {t("analytics.shareOfTotal")}:{" "}
+                                  {formatPercentValue(row.shareOfTotal)}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="text-left sm:text-right">
+                            <p className="text-lg font-semibold text-ink">
+                              {formatMoney(row.total)}
+                            </p>
+                            <p className="mt-1 text-xs text-secondary-500">
+                              {t("analytics.averagePurchaseTotal")}:{" "}
+                              {formatMoney(row.averagePurchaseTotal)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-4 h-2 overflow-hidden rounded-full bg-secondary-200/80 dark:bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-primary-500"
+                            style={{
+                              width: `${Math.min(
+                                Math.max(row.shareOfTotal * 100, 0),
+                                100,
+                              )}%`,
+                            }}
+                          />
+                        </div>
+
+                        <div className="mt-4 grid gap-3 text-xs text-secondary-500 sm:grid-cols-2 xl:grid-cols-3">
+                          <div>
+                            <p className="uppercase tracking-[0.14em]">
+                              {t("analytics.paid")}
+                            </p>
+                            <p className="mt-1 font-medium text-emerald-600 dark:text-emerald-400">
+                              {formatMoney(row.cashPaid)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="uppercase tracking-[0.14em]">
+                              {t("analytics.pending")}
+                            </p>
+                            <p className="mt-1 font-medium text-rose-600 dark:text-rose-400">
+                              {formatMoney(row.pending)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="uppercase tracking-[0.14em]">
+                              {t("analytics.purchaseCount")}
+                            </p>
+                            <p className="mt-1 font-medium text-ink">
+                              {formatQuantityValue(row.purchaseCount)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </ReportResultsShell>
+      )}
+    </div>
+  );
+}
+
+function ExpenseDateCategoryFilterCard({
+  loading,
+  t,
+  caption,
+  filters,
+  onFilterChange,
+  onDatesChange,
+  categoryOptions,
+  rangeHint,
+}) {
+  // Compact variant: hide the per-input BS converted hint (the rangeHint
+  // below already states the active range) to keep the card to one row.
+  const compactDateInput = (name, value) => (
+    <FlexibleDateInput
+      className="input mt-1"
+      name={name}
+      value={value}
+      onChange={onFilterChange}
+      showConvertedHint={false}
+    />
+  );
+  return (
+    <div className="card">
+      <div className="grid gap-4 md:grid-cols-4">
+        <div>
+          <DatePresetSelect
+            fromValue={filters.fromDate}
+            toValue={filters.toDate}
+            disabled={loading}
+            onChange={onDatesChange}
+          />
+        </div>
+        <div>
+          <label className="label">{t("common.from")}</label>
+          {compactDateInput("fromDate", filters.fromDate)}
+        </div>
+        <div>
+          <label className="label">{t("common.to")}</label>
+          {compactDateInput("toDate", filters.toDate)}
+        </div>
+        <div>
+          <label className="label">{t("analytics.categoryName")}</label>
+          <select
+            className="input mt-1"
+            name="categoryKey"
+            value={filters.categoryKey}
+            onChange={onFilterChange}
+          >
+            <option value="">{`${t("common.all")} ${t("analytics.categoryName")}`}</option>
+            {categoryOptions.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-secondary-500">
+        {[loading ? t("common.loading") : caption, rangeHint]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+    </div>
+  );
+}
+
 function ExpenseCategoryAnalyticsSection({
   analytics,
   loading,
@@ -1210,6 +1591,8 @@ function ExpenseCategoryAnalyticsSection({
   onFilterChange,
   onDatesChange,
   categoryOptions,
+  rangeHint,
+  hideFilterCard = false,
 }) {
   const rows = analytics.breakdown;
   const hasRows = rows.length > 0;
@@ -1231,55 +1614,18 @@ function ExpenseCategoryAnalyticsSection({
 
   return (
     <div className="space-y-6">
-      <div className="card">
-        <div className="grid gap-4 md:grid-cols-4">
-          <div>
-            <DatePresetSelect
-              fromValue={filters.fromDate}
-              toValue={filters.toDate}
-              disabled={loading}
-              onChange={onDatesChange}
-            />
-          </div>
-          <div>
-            <label className="label">{t("common.from")}</label>
-            <FlexibleDateInput
-              className="input mt-1"
-              name="fromDate"
-              value={filters.fromDate}
-              onChange={onFilterChange}
-            />
-          </div>
-          <div>
-            <label className="label">{t("common.to")}</label>
-            <FlexibleDateInput
-              className="input mt-1"
-              name="toDate"
-              value={filters.toDate}
-              onChange={onFilterChange}
-            />
-          </div>
-          <div>
-            <label className="label">{t("analytics.categoryName")}</label>
-            <select
-              className="input mt-1"
-              name="categoryKey"
-              value={filters.categoryKey}
-              onChange={onFilterChange}
-            >
-              <option value="">{`${t("common.all")} ${t("analytics.categoryName")}`}</option>
-              {categoryOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <p className="mt-3 text-xs text-secondary-500">
-          {loading ? t("common.loading") : caption}
-        </p>
-      </div>
+      {hideFilterCard ? null : (
+        <ExpenseDateCategoryFilterCard
+          loading={loading}
+          t={t}
+          caption={caption}
+          filters={filters}
+          onFilterChange={onFilterChange}
+          onDatesChange={onDatesChange}
+          categoryOptions={categoryOptions}
+          rangeHint={rangeHint}
+        />
+      )}
 
       {error && !loading ? (
         <div className="card space-y-4">
@@ -1469,7 +1815,7 @@ function ExpenseCategoryAnalyticsSection({
                 </span>
               </div>
 
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 max-h-[510px] space-y-3 overflow-y-auto pr-1">
                 {rows.map((row) => (
                   <div
                     key={`${row.categoryKey}-${row.rank}`}
@@ -1696,7 +2042,7 @@ export default function Reports() {
       });
       list.push({
         key: "expense",
-        label: t("analytics.expenses") || "Expense Analytics",
+        label: t("analytics.purchaseAndExpense") || "Purchase & Expense",
         icon: BarChart2,
       });
       list.push({
@@ -1742,6 +2088,11 @@ export default function Reports() {
   const [popularItemsError, setPopularItemsError] = useState("");
   const [popularCategoriesError, setPopularCategoriesError] = useState("");
   const [expenseCategoryError, setExpenseCategoryError] = useState("");
+  // Purchases scoped to the Purchase & Expense tab's own date range.
+  const [purchaseOverview, setPurchaseOverview] = useState(
+    () => EMPTY_PURCHASE_OVERVIEW,
+  );
+  const [purchaseOverviewError, setPurchaseOverviewError] = useState("");
   const [analyticsStatus, setAnalyticsStatus] = useState("");
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsRefreshing, setAnalyticsRefreshing] = useState(false);
@@ -2157,6 +2508,190 @@ export default function Reports() {
     t,
   ]);
 
+  // FETCH: Purchase bills scoped to the Purchase & Expense tab's own date
+  // range, so the new overview cards track this tab's pickers. Uses the
+  // existing purchase report endpoint; no backend change needed.
+  useEffect(() => {
+    if (!canViewFeature("reports") || activeTab !== "expense") return;
+
+    let isActive = true;
+    setPurchaseOverviewError("");
+
+    api
+      .purchaseReport({
+        from: expenseFilters.fromDate || undefined,
+        to: expenseFilters.toDate || undefined,
+        limit: 500,
+      })
+      .then((response) => {
+        if (!isActive) return;
+        const rawItems = Array.isArray(response?.items)
+          ? response.items
+          : Array.isArray(response)
+            ? response
+            : [];
+        // The purchase report endpoint also returns quick expenses (they
+        // share the purchases table, entryType/type = "expense"). Only
+        // true purchase bills belong in the Purchases card — expenses are
+        // already counted by the Expenses card, so including them here
+        // double-counts every quick expense.
+        const items = rawItems.filter(
+          (item) =>
+            String(
+              item?.entryType || item?.type || "purchase",
+            ).toLowerCase() !== "expense",
+        );
+        const totals = items.reduce(
+          (acc, item) => {
+            const total = asNumber(
+              item?.total ?? item?.grandTotal ?? item?.amount ?? 0,
+            );
+            const paid = asNumber(
+              item?.paidAmount ?? item?.amountReceived ?? item?.paid ?? 0,
+            );
+            acc.total += total;
+            acc.cashPaid += Math.min(paid, total > 0 ? total : paid);
+            return acc;
+          },
+          { count: items.length, total: 0, cashPaid: 0 },
+        );
+        totals.pending = Math.max(totals.total - totals.cashPaid, 0);
+
+        const buckets = new Map();
+        items.forEach((item) => {
+          const rawDate = String(
+            item?.purchaseDate || item?.date || item?.createdAt || "",
+          ).slice(0, 10);
+          const key = rawDate || "unknown";
+          const total = asNumber(
+            item?.total ?? item?.grandTotal ?? item?.amount ?? 0,
+          );
+          const paid = asNumber(
+            item?.paidAmount ?? item?.amountReceived ?? item?.paid ?? 0,
+          );
+          const bucket = buckets.get(key) || {
+            key,
+            label: rawDate || key,
+            total: 0,
+            paid: 0,
+            pending: 0,
+          };
+          bucket.total += total;
+          bucket.paid += Math.min(paid, total > 0 ? total : paid);
+          bucket.pending = Math.max(bucket.total - bucket.paid, 0);
+          buckets.set(key, bucket);
+        });
+        const outgoingTotals = summary?.totals?.purchasesAndExpenses || null;
+        const series = [...buckets.values()]
+          .sort((left, right) =>
+            String(left.key).localeCompare(String(right.key)),
+          )
+          .slice(-14);
+        const outgoingSeries = series.map((bucket, index) => {
+          const ratio =
+            outgoingTotals && totals.total > 0
+              ? Number(outgoingTotals.total) / totals.total
+              : totals.total > 0
+                ? 1 +
+                  asNumber(expenseCategoryAnalytics?.totals?.total) /
+                    totals.total
+                : 1;
+          const safeRatio = Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+          const total = bucket.total * safeRatio;
+          const paid = bucket.paid * safeRatio;
+          return {
+            key: `${bucket.key}-${index}`,
+            label: bucket.label,
+            total,
+            paid,
+            pending: Math.max(total - paid, 0),
+          };
+        });
+
+        // Rank purchases by supplier (highest spend → lowest), same idea
+        // as the expense category ranking. Falls back to invoice no when
+        // no supplier name is attached.
+        const supplierBuckets = new Map();
+        items.forEach((item) => {
+          const supplierName =
+            String(
+              item?.partyName ||
+                item?.supplierName ||
+                item?.Party?.name ||
+                item?.Supplier?.name ||
+                "",
+            ).trim() ||
+            String(item?.invoiceNo || item?.billNo || "").trim();
+          const key = supplierName || "unknown";
+          const total = asNumber(
+            item?.total ?? item?.grandTotal ?? item?.amount ?? 0,
+          );
+          const paid = asNumber(
+            item?.paidAmount ?? item?.amountReceived ?? item?.paid ?? 0,
+          );
+          const bucket = supplierBuckets.get(key) || {
+            key,
+            name: supplierName,
+            total: 0,
+            cashPaid: 0,
+            pending: 0,
+            purchaseCount: 0,
+          };
+          bucket.total += total;
+          bucket.cashPaid += Math.min(paid, total > 0 ? total : paid);
+          bucket.pending = Math.max(bucket.total - bucket.cashPaid, 0);
+          bucket.purchaseCount += 1;
+          supplierBuckets.set(key, bucket);
+        });
+        const rankingTotal = [...supplierBuckets.values()].reduce(
+          (sum, row) => sum + asNumber(row?.total),
+          0,
+        );
+        const ranking = [...supplierBuckets.values()]
+          .map((row, index) => ({
+            rank: index + 1,
+            supplierKey: row.key,
+            supplierName: row.name,
+            purchaseCount: row.purchaseCount,
+            total: row.total,
+            cashPaid: row.cashPaid,
+            pending: row.pending,
+            averagePurchaseTotal:
+              row.purchaseCount > 0 ? row.total / row.purchaseCount : 0,
+            shareOfTotal: rankingTotal > 0 ? row.total / rankingTotal : 0,
+          }))
+          .sort((left, right) => right.total - left.total || left.rank - right.rank)
+          .map((row, index) => ({ ...row, rank: index + 1 }));
+
+        setPurchaseOverview({
+          totals,
+          series,
+          outgoingSeries,
+          ranking,
+          limitedCount: items.length,
+          fullCount: asNumber(response?.total) || items.length,
+        });
+      })
+      .catch((error) => {
+        if (!isActive) return;
+        setPurchaseOverview(EMPTY_PURCHASE_OVERVIEW);
+        setPurchaseOverviewError(error?.message || t("auth.errors.generic"));
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [
+    canViewFeature,
+    activeTab,
+    expenseFilters.fromDate,
+    expenseFilters.toDate,
+    refreshTick,
+    summary,
+    expenseCategoryAnalytics,
+    t,
+  ]);
+
   // FETCH: Ledger data (Party Statements)
   const fetchLedger = useCallback(
     async ({ refresh = false, force = false } = {}) => {
@@ -2321,21 +2856,33 @@ export default function Reports() {
   // Calculations for Ledger UI
   const statementRows = useMemo(
     () =>
-      ledger.items.map((row) => ({
-        ...row,
-        referenceDisplay: formatLedgerText(row.referenceNo),
-        partyDisplay: formatLedgerText(row.partyName),
-        noteDisplay: formatLedgerNote(row.note, t),
-        typeMeta: getLedgerTypeMeta(row.type, t),
-        paymentDisplay: hasPaymentTypeData(row)
-          ? getPaymentTypeDisplay(row, {
-              cashLabel: t("payments.cash"),
-              bankLabel: t("payments.bank"),
-              balancePrefix: t("payments.balancePrefix"),
-              formatMoney: (amount) => formatMoney(amount),
-            })
-          : { label: "-", balanceText: "" },
-      })),
+      ledger.items.map((row) => {
+        const isPaymentRow =
+          row.type === "payment_in" || row.type === "payment_out";
+        return {
+          ...row,
+          // Payment In/Out rarely carry an invoice-style reference or a
+          // resolved party name. A "-" placeholder there reads like missing
+          // data, so leave the cell empty instead. Sales/purchases keep the
+          // existing "-" placeholder untouched.
+          referenceDisplay:
+            String(row.referenceNo ?? "").trim() ||
+            (isPaymentRow ? "" : formatLedgerText(row.referenceNo)),
+          partyDisplay:
+            String(row.partyName ?? "").trim() ||
+            (isPaymentRow ? "" : formatLedgerText(row.partyName)),
+          noteDisplay: formatLedgerNote(row.note, t),
+          typeMeta: getLedgerTypeMeta(row.type, t),
+          paymentDisplay: hasPaymentTypeData(row)
+            ? getPaymentTypeDisplay(row, {
+                cashLabel: t("payments.cash"),
+                bankLabel: t("payments.bank"),
+                balancePrefix: t("payments.balancePrefix"),
+                formatMoney: (amount) => formatMoney(amount),
+              })
+            : { label: isPaymentRow ? "" : "-", balanceText: "" },
+        };
+      }),
     [ledger.items, t],
   );
 
@@ -2720,6 +3267,17 @@ export default function Reports() {
     return `${labelMap[filters.groupBy] || labelMap.auto} | ${expenseFilters.fromDate || "-"} to ${expenseFilters.toDate || "-"}`;
   }, [expenseFilters.fromDate, expenseFilters.toDate, filters.groupBy, t]);
 
+  // What the Purchase & Expense figures actually cover: the tab opens with no
+  // date picked, which means all-time totals (same as the Purchases page).
+  // Once the user picks dates, both sections track that range.
+  const purchaseExpenseRangeHint = useMemo(() => {
+    const from = String(expenseFilters.fromDate || "").trim();
+    const to = String(expenseFilters.toDate || "").trim();
+    if (!from && !to) return t("analytics.allTimeTotals");
+    if (from && to) return t("analytics.rangeTotals", { from, to });
+    return t("analytics.openEndedRangeTotals", { from: from || to });
+  }, [expenseFilters.fromDate, expenseFilters.toDate, t]);
+
   const availableExpenseCategoryOptions = useMemo(
     () =>
       mergeFilterOptions(
@@ -3046,9 +3604,44 @@ export default function Reports() {
         </div>
       )}
 
-      {/* RENDER VIEW: EXPENSE ANALYTICS */}
+      {/* RENDER VIEW: PURCHASE & EXPENSE */}
       {activeTab === "expense" && (
-        <div className="animate-fadeIn">
+        <div className="animate-fadeIn space-y-6">
+          <PurchaseExpenseOverviewSection
+            filterCard={
+              <ExpenseDateCategoryFilterCard
+                loading={isBusy}
+                t={t}
+                caption={expenseSeriesCaption}
+                filters={expenseFilters}
+                onFilterChange={handleExpenseFilterChange}
+                onDatesChange={handleExpenseDatesChange}
+                categoryOptions={availableExpenseCategoryOptions}
+                rangeHint={purchaseExpenseRangeHint}
+              />
+            }
+            purchases={purchaseOverview.totals}
+            purchaseSeries={purchaseOverview.series}
+            purchaseRanking={purchaseOverview.ranking}
+            expenses={expenseCategoryAnalytics.totals}
+            outgoingSeries={
+              purchaseOverview.outgoingSeries.length > 0
+                ? purchaseOverview.outgoingSeries
+                : expenseCategoryAnalytics.timeline
+            }
+            combinedTotal={
+              asNumber(purchaseOverview.totals.total) +
+              asNumber(expenseCategoryAnalytics.totals.total)
+            }
+            loading={isBusy || analyticsLoading}
+            error={purchaseOverviewError}
+            onRetry={handleRefresh}
+            t={t}
+            formatMoney={formatMoney}
+            formatCompactMoney={formatCompactMoney}
+            caption={expenseSeriesCaption}
+            rangeHint={purchaseExpenseRangeHint}
+          />
           <ExpenseCategoryAnalyticsSection
             analytics={visibleExpenseCategoryAnalytics}
             loading={isBusy}
@@ -3062,6 +3655,8 @@ export default function Reports() {
             onFilterChange={handleExpenseFilterChange}
             onDatesChange={handleExpenseDatesChange}
             categoryOptions={availableExpenseCategoryOptions}
+            rangeHint={purchaseExpenseRangeHint}
+            hideFilterCard
           />
         </div>
       )}

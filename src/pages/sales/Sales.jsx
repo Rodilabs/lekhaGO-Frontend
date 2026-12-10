@@ -162,26 +162,11 @@ export default function Sales() {
   const { sales: salesList, loading: salesLoading, fetch: fetchSales, invalidate: invalidateSales } = useSaleStore();
   const [suggestedInvoiceNo, setSuggestedInvoiceNo] = useState('');
 
-  const [stats, setStats] = useState(null);
-  const [statsLoading, setStatsLoading] = useState(false);
-
-  const fetchStats = useCallback(async () => {
-    try {
-      setStatsLoading(true);
-      const res = await api.getSaleStats();
-      setStats(res);
-    } catch (err) {
-      console.error('Failed to fetch sale stats', err);
-    } finally {
-      setStatsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (businessId) {
-      fetchStats();
-    }
-  }, [businessId, salesList, fetchStats]);
+  // Stats are derived from the same filtered rows as the list below, so the
+  // Period buttons (Today / Week / Month / Year / All) move the cards too.
+  // The old `api.getSaleStats()` call returned all-time global totals and
+  // never received the period filter, which is why the cards stayed frozen.
+  const statsLoading = salesLoading;
   const [productDirectory, setProductDirectory] = useState({});
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [partyFilterId, setPartyFilterId] = useState('');
@@ -686,6 +671,33 @@ export default function Sales() {
   }, [salesList, dateFilter]);
 
   // Sales stats are now fetched directly from the backend API stats endpoint
+  const stats = useMemo(() => {
+    const totalCount = filteredSalesByDate.length;
+    const totalAmount = filteredSalesByDate.reduce(
+      (sum, sale) => sum + Number(sale.grandTotal || 0),
+      0,
+    );
+    const paidAmount = filteredSalesByDate.reduce(
+      (sum, sale) => sum + Number(sale.amountReceived || 0),
+      0,
+    );
+    // Skip fully locked rows whose due is only stale carry-over: trust each
+    // row's own dueAmount when present, otherwise fall back to total - paid.
+    const dueAmount = filteredSalesByDate.reduce((sum, sale) => {
+      const rowDue = Number(sale.dueAmount);
+      const due = Number.isFinite(rowDue)
+        ? rowDue
+        : Number(sale.grandTotal || 0) - Number(sale.amountReceived || 0);
+      return sum + Math.max(due, 0);
+    }, 0);
+    return {
+      totalCount,
+      totalAmount,
+      paidAmount,
+      dueAmount,
+      avgOrderValue: totalCount > 0 ? totalAmount / totalCount : 0,
+    };
+  }, [filteredSalesByDate]);
 
   const exportCsv = () => {
     const rows = [
