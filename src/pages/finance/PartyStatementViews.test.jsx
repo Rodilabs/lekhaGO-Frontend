@@ -1,6 +1,10 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { PartyStatementPrintSheet, StatementParticulars } from './PartyStatementViews.jsx';
+import {
+  PartyStatementEntries,
+  PartyStatementPrintSheet,
+  StatementParticulars,
+} from './PartyStatementViews.jsx';
 
 vi.mock('../../components/form/DateDisplay.jsx', () => ({
   default: ({ date }) => <span>{String(date)}</span>,
@@ -107,5 +111,86 @@ describe('StatementParticulars', () => {
       expect(node.className).toMatch(/text-center/);
       expect(node.className).toMatch(/block w-full/);
     });
+  });
+});
+
+describe('PartyStatementEntries balances and totals', () => {
+  const t = (key) => key;
+  const formatMoney = (value) =>
+    `Rs ${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const baseRow = {
+    noteDisplay: '',
+    paymentDisplay: { label: '-', balanceText: '' },
+    typeMeta: { label: 'Entry', className: '' },
+  };
+  // Oldest first, two parties, balance carried forward across both.
+  const rows = [
+    { ...baseRow, id: 'a1', type: 'sale', date: '2026-01-01', referenceDisplay: 'SAL-1', partyDisplay: 'Asha', debit: 5000, credit: 0, balance: 5000, balanceSide: 'Dr', partyBalance: 5000, partyBalanceSide: 'Dr', runningBalance: 999 },
+    { ...baseRow, id: 'b1', type: 'expense', date: '2026-01-02', referenceDisplay: 'EXP-0001', partyDisplay: 'Bikash', debit: 2000, credit: 2000, balance: 5000, balanceSide: 'Dr', partyBalance: 0, partyBalanceSide: '' },
+    { ...baseRow, id: 'b2', type: 'purchase', date: '2026-01-03', referenceDisplay: 'PUR-0007', partyDisplay: 'Bikash', debit: 0, credit: 7000, balance: -2000, balanceSide: 'Cr', partyBalance: -7000, partyBalanceSide: 'Cr' },
+  ];
+  const totals = { debit: 7000, credit: 9000, balance: -2000, balanceSide: 'Cr' };
+
+  const renderEntries = (props = {}) =>
+    render(
+      <PartyStatementEntries
+        t={t}
+        statementRows={rows}
+        showParty
+        formatMoney={formatMoney}
+        getBalanceToneClass={() => ''}
+        isBusy={false}
+        onToggleSort={() => {}}
+        SortIcon={null}
+        totals={totals}
+        {...props}
+      />,
+    );
+
+  it('shows the carried-forward balance with Dr / Cr, not runningBalance, and the party balance under it', () => {
+    const { container } = renderEntries();
+    const table = container.querySelector('table');
+    const bodyRows = [...table.querySelectorAll('tbody tr')];
+    const balanceOf = (tr) => tr.querySelectorAll('td')[5];
+
+    expect(balanceOf(bodyRows[0]).textContent).toContain('Rs 5,000.00 Dr');
+    expect(balanceOf(bodyRows[0]).textContent).not.toContain('999');
+    expect(balanceOf(bodyRows[2]).querySelector('span').textContent).toBe('Rs 2,000.00 Cr');
+    expect(balanceOf(bodyRows[2]).textContent).not.toContain('-');
+    expect(
+      within(balanceOf(bodyRows[2])).getByTestId('ledger-party-balance').textContent,
+    ).toBe('Rs 7,000.00 Cr');
+  });
+
+  it('shows both debit and credit on a paid expense, and "-" only for zero', () => {
+    const { container } = renderEntries();
+    const cells = [...container.querySelectorAll('table tbody tr')].map((tr) =>
+      [...tr.querySelectorAll('td')].map((td) => td.textContent),
+    );
+    expect(cells[1][3]).toBe('Rs 2,000.00');
+    expect(cells[1][4]).toBe('Rs 2,000.00');
+    expect(cells[0][4]).toBe('-');
+    expect(cells[2][3]).toBe('-');
+  });
+
+  it('adds a totals row whose balance matches the last row', () => {
+    const { container } = renderEntries();
+    const totalsRow = container.querySelector('table tfoot [data-testid="ledger-totals-row"]');
+    const cells = [...totalsRow.querySelectorAll('td')].map((td) => td.textContent);
+    expect(cells[0]).toBe('common.total');
+    expect(cells[1]).toBe('Rs 7,000.00');
+    expect(cells[2]).toBe('Rs 9,000.00');
+    expect(cells[3]).toBe('Rs 2,000.00 Cr');
+
+    const lastBodyRow = [...container.querySelectorAll('table tbody tr')].at(-1);
+    expect(lastBodyRow.querySelectorAll('td')[5].querySelector('span').textContent).toBe(cells[3]);
+    expect(screen.getByTestId('ledger-totals-mobile')).toBeTruthy();
+  });
+
+  it('hides the party line for a single party and the totals row when there are no totals', () => {
+    const { container } = renderEntries({ showParty: false, totals: null });
+    expect(container.querySelector('[data-testid="ledger-party-balance"]')).toBeNull();
+    expect(container.querySelector('tfoot')).toBeNull();
+    expect(container.querySelector('[data-testid="ledger-totals-mobile"]')).toBeNull();
   });
 });

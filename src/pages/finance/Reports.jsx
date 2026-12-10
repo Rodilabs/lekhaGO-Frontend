@@ -49,7 +49,11 @@ import {
   hasPaymentTypeData,
 } from "../../lib/money/paymentType";
 import { printElement } from "../../lib/print/print";
-import { formatDrCrBalance, formatLedgerNote } from "../../lib/money/ledger";
+import {
+  formatDrCrBalance,
+  formatLedgerNote,
+  formatSidedBalance,
+} from "../../lib/money/ledger";
 import {
   PartyStatementEntries,
   PartyStatementPrintSheet,
@@ -3145,10 +3149,34 @@ export default function Reports() {
         row.credit > 0
           ? formatCurrency(row.credit, { symbol: t("currency.symbol") })
           : "",
-        formatDrCrBalance(row.runningBalance, (amount) =>
+        formatSidedBalance(row.balance, row.balanceSide, (amount) =>
           formatCurrency(amount, { symbol: t("currency.symbol") }),
         ),
       ]),
+      ...(ledger.totals && statementRows.length
+        ? [
+            [
+              t("common.total"),
+              "",
+              "",
+              "",
+              ...(hasStatementNotes ? [""] : []),
+              "",
+              formatCurrency(ledger.totals.debit, {
+                symbol: t("currency.symbol"),
+              }),
+              formatCurrency(ledger.totals.credit, {
+                symbol: t("currency.symbol"),
+              }),
+              formatSidedBalance(
+                ledger.totals.balance,
+                ledger.totals.balanceSide,
+                (amount) =>
+                  formatCurrency(amount, { symbol: t("currency.symbol") }),
+              ),
+            ],
+          ]
+        : []),
     ];
     downloadCsv(`ledger-${dayjs().format("YYYY-MM-DD-HHmm")}.csv`, rows);
   };
@@ -3736,6 +3764,7 @@ export default function Reports() {
               statementRows={statementRows}
               showParty={showStatementParty}
               getBalanceToneClass={getBalanceToneClass}
+              totals={ledger.totals || null}
             />
 
             {/* Screen UI Block */}
@@ -3858,6 +3887,7 @@ export default function Reports() {
                         showParty={showStatementParty}
                         formatMoney={formatMoney}
                         getBalanceToneClass={getBalanceToneClass}
+                        totals={ledger.totals || null}
                         isBusy={isLedgerBusy}
                         onToggleSort={() => {
                           applyLedgerQuery({
