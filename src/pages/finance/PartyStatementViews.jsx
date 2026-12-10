@@ -22,7 +22,6 @@ function formatStatementDateBoth(value) {
 }
 import {
   balanceSideSign,
-  formatDrCrBalance,
   formatSidedBalance,
   normalizeBalanceSide,
 } from "../../lib/money/ledger";
@@ -340,6 +339,56 @@ function StatementTableRow({
   );
 }
 
+/**
+ * "Opening balance b/f" line from the API's stats.openingBalance. The caller
+ * decides where it goes: top of the first page when sorted oldest first,
+ * bottom of the last page when sorted newest first.
+ */
+function StatementOpeningRow({
+  t,
+  openingLine,
+  formatMoney,
+  getBalanceToneClass,
+  printMode = false,
+}) {
+  if (!openingLine) return null;
+  const text = formatSidedBalance(
+    openingLine.balance,
+    openingLine.balanceSide,
+    formatMoney,
+  );
+  return (
+    <tr
+      className="align-top bg-mist/40 font-medium text-ink"
+      data-testid="ledger-opening-row"
+    >
+      <td className="party-statement-col-date py-2 pr-2" />
+      <td className="party-statement-col-details py-2 pr-2" colSpan={2}>
+        {t("ledger.openingBalanceBf")}
+      </td>
+      <td className="party-statement-col-money py-2 pl-2" />
+      <td className="party-statement-col-money py-2 pl-2" />
+      <td
+        className={`party-statement-col-money py-2 pl-2 text-right ${getBalanceToneClass(balanceSideSign(openingLine.balanceSide))}`}
+      >
+        {printMode ? (
+          <PrintAmount
+            text={formatMoney(Math.abs(Number(openingLine.balance)))}
+            side={normalizeBalanceSide(openingLine.balanceSide)}
+          />
+        ) : (
+          <span
+            className="block w-full max-w-full truncate whitespace-nowrap text-right tabular-nums"
+            title={text}
+          >
+            {text}
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+}
+
 export function PartyStatementPrintSheet({
   t,
   logoSrc,
@@ -355,7 +404,18 @@ export function PartyStatementPrintSheet({
   showParty,
   getBalanceToneClass,
   totals = null,
+  openingLine = null,
+  partySplitCards = [],
 }) {
+  const openingRow = openingLine ? (
+    <StatementOpeningRow
+      t={t}
+      openingLine={openingLine}
+      formatMoney={formatMoney}
+      getBalanceToneClass={getBalanceToneClass}
+      printMode
+    />
+  ) : null;
   return (
     <div className="hidden print:block">
       <div className="party-statement-sheet overflow-hidden rounded-2xl border border-secondary-200 bg-white">
@@ -416,6 +476,7 @@ export function PartyStatementPrintSheet({
           <table className="party-statement-table w-full text-[11px] text-ink-light">
             <StatementTableHead t={t} compact />
             <tbody className="divide-y divide-slate-100">
+              {openingLine?.position === "top" ? openingRow : null}
               {statementRows.length === 0 ? (
                 <tr>
                   <td
@@ -437,6 +498,7 @@ export function PartyStatementPrintSheet({
                   />
                 ))
               )}
+              {openingLine?.position === "bottom" ? openingRow : null}
             </tbody>
             {statementRows.length > 0 ? (
               <StatementTotalsRow
@@ -458,7 +520,11 @@ export function PartyStatementPrintSheet({
               <p
                 className={`mt-1 text-sm font-semibold tabular-nums [overflow-wrap:anywhere] ${balanceToneClass}`}
               >
-                {formatDrCrBalance(ledgerSummary.currentBalance, formatMoney)}
+                {formatSidedBalance(
+                  ledgerSummary.currentBalance,
+                  ledgerSummary.currentBalanceSide,
+                  formatMoney,
+                ) || "-"}
               </p>
             </div>
             <div>
@@ -466,7 +532,10 @@ export function PartyStatementPrintSheet({
                 {t("ledger.totalDebit")}
               </p>
               <p className="mt-1 text-sm font-semibold tabular-nums [overflow-wrap:anywhere] text-ink">
-                {formatMoney(ledgerSummary.totalDebit)} Dr
+                {ledgerSummary.totalDebit === null ||
+                ledgerSummary.totalDebit === undefined
+                  ? "-"
+                  : `${formatMoney(ledgerSummary.totalDebit)} Dr`}
               </p>
             </div>
             <div>
@@ -474,7 +543,10 @@ export function PartyStatementPrintSheet({
                 {t("ledger.totalCredit")}
               </p>
               <p className="mt-1 text-sm font-semibold tabular-nums [overflow-wrap:anywhere] text-ink">
-                {formatMoney(ledgerSummary.totalCredit)} Cr
+                {ledgerSummary.totalCredit === null ||
+                ledgerSummary.totalCredit === undefined
+                  ? "-"
+                  : `${formatMoney(ledgerSummary.totalCredit)} Cr`}
               </p>
             </div>
             <div>
@@ -482,14 +554,27 @@ export function PartyStatementPrintSheet({
                 {t("ledger.totalEntries")}
               </p>
               <p className="mt-1 text-sm font-semibold text-ink">
-                {ledgerSummary.entries}
+                {ledgerSummary.entries ?? "-"}
               </p>
             </div>
+            {partySplitCards.map((card) => (
+              <div key={card.key} data-testid={`print-${card.key}`}>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
+                  {card.label}
+                </p>
+                <p className="mt-1 text-sm font-semibold tabular-nums text-ink [overflow-wrap:anywhere]">
+                  {card.value}
+                </p>
+                {card.hint ? (
+                  <p className="text-[10px] text-secondary-500">{card.hint}</p>
+                ) : null}
+              </div>
+            ))}
           </div>
         </div>
         <div className="flex items-center justify-between border-t border-secondary-200 bg-mist px-4 py-3 sm:px-5">
           <p className="text-[11px] text-secondary-400">
-            {t("ledger.totalEntries")}: {ledgerSummary.entries}
+            {t("ledger.totalEntries")}: {ledgerSummary.entries ?? "-"}
           </p>
           <p className="text-[11px] text-secondary-400">
             {t("ledger.printedOn")} <span data-printed-date />
@@ -564,8 +649,36 @@ export function PartyStatementEntries({
   onToggleSort,
   SortIcon,
   totals = null,
+  openingLine = null,
 }) {
   const showTotals = Boolean(totals) && statementRows.length > 0;
+  const openingRow = openingLine ? (
+    <StatementOpeningRow
+      t={t}
+      openingLine={openingLine}
+      formatMoney={formatMoney}
+      getBalanceToneClass={getBalanceToneClass}
+    />
+  ) : null;
+  const openingMobile = openingLine ? (
+    <div
+      className="flex items-start justify-between gap-3 py-3"
+      data-testid="ledger-opening-mobile"
+    >
+      <p className="text-sm font-semibold text-ink">
+        {t("ledger.openingBalanceBf")}
+      </p>
+      <p
+        className={`whitespace-nowrap text-sm font-semibold tabular-nums ${getBalanceToneClass(balanceSideSign(openingLine.balanceSide))}`}
+      >
+        {formatSidedBalance(
+          openingLine.balance,
+          openingLine.balanceSide,
+          formatMoney,
+        )}
+      </p>
+    </div>
+  ) : null;
   const empty = (
     <p className="py-6 text-center text-sm text-secondary-400">
       {isBusy ? t("common.loading") : t("ledger.noTransactions")}
@@ -585,6 +698,7 @@ export function PartyStatementEntries({
         </button>
       </div>
       <div className="divide-y divide-slate-100 md:hidden dark:divide-slate-800">
+        {openingLine?.position === "top" ? openingMobile : null}
         {statementRows.length === 0
           ? empty
           : statementRows.map((row) => (
@@ -597,6 +711,7 @@ export function PartyStatementEntries({
                 getBalanceToneClass={getBalanceToneClass}
               />
             ))}
+        {openingLine?.position === "bottom" ? openingMobile : null}
         {showTotals ? (
           <div className="py-3" data-testid="ledger-totals-mobile">
             <p className="text-sm font-semibold text-ink">
@@ -643,6 +758,7 @@ export function PartyStatementEntries({
             SortIcon={SortIcon}
           />
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {openingLine?.position === "top" ? openingRow : null}
             {statementRows.length === 0 ? (
               <tr>
                 <td
@@ -664,6 +780,7 @@ export function PartyStatementEntries({
                 />
               ))
             )}
+            {openingLine?.position === "bottom" ? openingRow : null}
           </tbody>
           {showTotals ? (
             <StatementTotalsRow

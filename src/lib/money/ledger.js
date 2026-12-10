@@ -69,12 +69,33 @@ function pickLedgerItems(payload) {
  */
 
 /**
+ * Card figures from the API, over every matching row and every party in
+ * scope, not only the current page. Nothing here is worked out in the app.
+ *
+ * @typedef {Object} LedgerStats
+ * @property {number | null} openingBalance
+ * @property {'Dr' | 'Cr' | ''} openingBalanceSide
+ * @property {number | null} totalDebit
+ * @property {number | null} totalCredit
+ * @property {number | null} netMovement
+ * @property {'Dr' | 'Cr' | ''} netMovementSide
+ * @property {number | null} currentBalance
+ * @property {'Dr' | 'Cr' | ''} currentBalanceSide
+ * @property {number | null} receivable
+ * @property {number | null} receivableParties
+ * @property {number | null} payable
+ * @property {number | null} payableParties
+ * @property {number | null} entries
+ */
+
+/**
  * @typedef {Object} LedgerReportResponse
  * @property {LedgerRow[]} items
  * @property {number} total
  * @property {number} limit
  * @property {number} offset
  * @property {LedgerTotals | null} totals
+ * @property {LedgerStats | null} stats
  */
 
 /**
@@ -255,6 +276,29 @@ function normalizeLedgerTotals(raw) {
 }
 
 /**
+ * @param {unknown} raw
+ * @returns {LedgerStats | null}
+ */
+export function normalizeLedgerStats(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    openingBalance: toNullableNumber(raw.openingBalance),
+    openingBalanceSide: normalizeBalanceSide(raw.openingBalanceSide),
+    totalDebit: toNullableNumber(raw.totalDebit),
+    totalCredit: toNullableNumber(raw.totalCredit),
+    netMovement: toNullableNumber(raw.netMovement),
+    netMovementSide: normalizeBalanceSide(raw.netMovementSide),
+    currentBalance: toNullableNumber(raw.currentBalance),
+    currentBalanceSide: normalizeBalanceSide(raw.currentBalanceSide),
+    receivable: toNullableNumber(raw.receivable),
+    receivableParties: toNullableNumber(raw.receivableParties),
+    payable: toNullableNumber(raw.payable),
+    payableParties: toNullableNumber(raw.payableParties),
+    entries: toNullableNumber(raw.entries),
+  };
+}
+
+/**
  * Format a ledger statement note for display.
  * Opening-balance system notes are localized when a translator is provided.
  *
@@ -288,5 +332,6 @@ export function normalizeLedgerReportResponse(payload) {
     limit: toNumber(objectPayload?.limit, items.length || 25),
     offset: toNumber(objectPayload?.offset, 0),
     totals: normalizeLedgerTotals(objectPayload?.totals),
+    stats: normalizeLedgerStats(objectPayload?.stats),
   };
 }
