@@ -17,6 +17,7 @@ export const SSE_EVENTS = {
   RESTAURANT_ORDERS_CHANGED: 'mms:sse:restaurant-orders-changed',
   KITCHEN_CHANGED: 'mms:sse:kitchen-changed',
   HOTEL_CHANGED: 'mms:sse:hotel-changed',
+  ONLINE_ORDERS_CHANGED: 'mms:sse:online-orders-changed',
   REMOTE_SCAN: REMOTE_SCAN_WINDOW_EVENT,
   CONNECTED: 'mms:sse:connected',
 };
@@ -49,6 +50,11 @@ const EVENT_MAP = {
   'hotel-changed': {
     windowEvent: SSE_EVENTS.HOTEL_CHANGED,
     invalidateTags: ['hotel-board', 'hotel-stays', 'hotel-rooms', 'hotel-housekeeping'],
+  },
+  // A website order came in or moved (Online store add-on).
+  'online-orders-changed': {
+    windowEvent: SSE_EVENTS.ONLINE_ORDERS_CHANGED,
+    invalidateTags: ['sales', 'dashboard'],
   },
   // A phone scanning for a PC, or the PC answering it. Carries no cached data.
   'remote-scan': {

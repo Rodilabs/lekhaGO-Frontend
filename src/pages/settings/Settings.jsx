@@ -22,6 +22,8 @@ import {
   showServiceChargeSettings,
 } from '../../lib/business/hospitality';
 import { CATALOG_KINDS, readCatalogKind } from '@/lib/inventory/catalogKinds.js';
+import { hasOnlineStoreAddon } from '@/lib/onlineStore/access.js';
+import OnlineStoreSettings from '@/components/onlineStore/OnlineStoreSettings.jsx';
 import { useI18n } from '../../lib/i18n.jsx';
 import { EMPTY_STAFF_SUMMARY } from '../../lib/business/staff';
 import { getSubscriptionGuard, getSubscriptionStatusState, humanizeKey } from '../../lib/subscription';
@@ -37,6 +39,7 @@ import {
   SUBSCRIPTION_SETTINGS_TAB,
   UNITS_SETTINGS_TAB,
   TABLES_FLOORS_SETTINGS_TAB,
+  ONLINE_STORE_SETTINGS_TAB,
 } from '../../lib/business/settingsTabs';
 
 const EMPTY = {
@@ -103,6 +106,7 @@ export default function Settings() {
   const subscriptionState = getSubscriptionStatusState(subscription);
   const generalLocked = isOwner && !canManageFeature('general-settings');
   const isPersonalFree = Boolean(subscription?.isPersonalFree);
+  const onlineStoreEnabled = hasOnlineStoreAddon(businessProfile);
 
   const tabs = useMemo(() => {
     const nextTabs = [];
@@ -186,6 +190,14 @@ export default function Settings() {
       });
     }
     
+    if (onlineStoreEnabled && canViewFeature('settings')) {
+      nextTabs.push({
+        key: ONLINE_STORE_SETTINGS_TAB,
+        label: t('onlineOrders.store.tabLabel'),
+        description: t('onlineOrders.store.tabDescription'),
+      });
+    }
+
     // Personal workspaces are always free, so there are no plans to manage.
     if (canManageFeature('subscription') && !isPersonalFree) {
       nextTabs.push({
@@ -196,7 +208,7 @@ export default function Settings() {
     }
 
     return nextTabs;
-  }, [canManageFeature, canViewFeature, generalLocked, isOwner, isPersonalFree, t]);
+  }, [canManageFeature, canViewFeature, generalLocked, isOwner, isPersonalFree, onlineStoreEnabled, t]);
 
   const requestedTab = searchParams.get('tab');
   const companyTabs = useMemo(
@@ -785,60 +797,29 @@ export default function Settings() {
                     </div>
                   ) : null}
 
-                  <div className="rounded-2xl border border-secondary-200/80 p-4 dark:border-slate-700/80">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0">
-                        <label className="label" htmlFor="onlineSelling">
-                          {t('settingsPage.general.onlineSelling')}
-                        </label>
-                        <p className="mt-1 text-sm text-secondary-500">
-                          {t('settingsPage.general.onlineSellingHint')}
-                        </p>
-                      </div>
-                      <button
-                        id="onlineSelling"
-                        type="button"
-                        role="switch"
-                        aria-checked={form.uiPreferences?.onlineSelling === true}
+                  {onlineStoreEnabled ? (
+                    <div className="space-y-1 rounded-2xl border border-secondary-200/80 p-4 dark:border-slate-700/80">
+                      <label className="label" htmlFor="onlineCatalogKind">
+                        {t('settingsPage.general.onlineCatalogKind')}
+                      </label>
+                      <select
+                        id="onlineCatalogKind"
+                        className="input"
                         disabled={generalLocked}
-                        onClick={() => handleUiPreferenceChange('onlineSelling', form.uiPreferences?.onlineSelling !== true)}
-                        className={`relative mt-1 inline-flex h-7 w-12 shrink-0 items-center rounded-full transition ${
-                          form.uiPreferences?.onlineSelling === true
-                            ? 'bg-emerald-600'
-                            : 'bg-slate-300 dark:bg-slate-600'
-                        } ${generalLocked ? 'cursor-not-allowed opacity-60' : ''}`}
+                        value={readCatalogKind(form)}
+                        onChange={(event) => handleUiPreferenceChange('onlineCatalogKind', event.target.value)}
                       >
-                        <span
-                          className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
-                            form.uiPreferences?.onlineSelling === true ? 'translate-x-6' : 'translate-x-1'
-                          }`}
-                        />
-                      </button>
+                        {CATALOG_KINDS.map((kind) => (
+                          <option key={kind.id} value={kind.id}>
+                            {t(`settingsPage.general.catalogKinds.${kind.id}`)}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-xs text-secondary-400">
+                        {t('settingsPage.general.onlineCatalogKindHint')}
+                      </p>
                     </div>
-                    {form.uiPreferences?.onlineSelling === true ? (
-                      <div className="mt-4 space-y-1 border-t border-secondary-200/80 pt-4 dark:border-slate-700/80">
-                        <label className="label" htmlFor="onlineCatalogKind">
-                          {t('settingsPage.general.onlineCatalogKind')}
-                        </label>
-                        <select
-                          id="onlineCatalogKind"
-                          className="input"
-                          disabled={generalLocked}
-                          value={readCatalogKind(form)}
-                          onChange={(event) => handleUiPreferenceChange('onlineCatalogKind', event.target.value)}
-                        >
-                          {CATALOG_KINDS.map((kind) => (
-                            <option key={kind.id} value={kind.id}>
-                              {t(`settingsPage.general.catalogKinds.${kind.id}`)}
-                            </option>
-                          ))}
-                        </select>
-                        <p className="text-xs text-secondary-400">
-                          {t('settingsPage.general.onlineCatalogKindHint')}
-                        </p>
-                      </div>
-                    ) : null}
-                  </div>
+                  ) : null}
 
                   <div className="rounded-2xl border border-secondary-200/80 p-4 dark:border-slate-700/80">
                     <div className="flex items-start justify-between gap-4">
@@ -977,6 +958,15 @@ export default function Settings() {
       {activeTab === BANKS_SETTINGS_TAB ? <BanksSettingsPanel /> : null}
       {activeTab === ORDER_ATTRIBUTES_SETTINGS_TAB ? <OrderAttributesSettingsPanel /> : null}
       {activeTab === TABLES_FLOORS_SETTINGS_TAB ? <TablesFloorsSettingsPanel /> : null}
+      {activeTab === ONLINE_STORE_SETTINGS_TAB ? (
+        <OnlineStoreSettings
+          canManage={canManageFeature('settings')}
+          canViewCatalog={canViewFeature('inventory')}
+          canManageCatalog={canManageFeature('inventory')}
+          isOwner={isOwner}
+          businessName={business?.name || settings?.companyName || ''}
+        />
+      ) : null}
     </div>
   );
 }

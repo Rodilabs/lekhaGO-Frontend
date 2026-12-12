@@ -9,6 +9,7 @@ export const UNITS_SETTINGS_TAB = 'units';
 export const BANKS_SETTINGS_TAB = 'banks';
 export const ORDER_ATTRIBUTES_SETTINGS_TAB = 'order-attributes';
 export const TABLES_FLOORS_SETTINGS_TAB = 'tables-floors';
+export const ONLINE_STORE_SETTINGS_TAB = 'online-store';
 
 export const SETTINGS_TABS = [
   GENERAL_SETTINGS_TAB,
@@ -22,6 +23,7 @@ export const SETTINGS_TABS = [
   BANKS_SETTINGS_TAB,
   ORDER_ATTRIBUTES_SETTINGS_TAB,
   TABLES_FLOORS_SETTINGS_TAB,
+  ONLINE_STORE_SETTINGS_TAB,
 ];
 
 export function buildSettingsTabPath(tab = GENERAL_SETTINGS_TAB) {

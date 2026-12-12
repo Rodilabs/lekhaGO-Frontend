@@ -274,8 +274,6 @@ const dictionaries = {
         defaultTaxRate: 'Default VAT %',
         autoPrintKot: 'Auto-print KOT on send',
         autoPrintKotHint: 'Print a kitchen ticket automatically when pending items are sent.',
-        onlineSelling: 'Sell online',
-        onlineSellingHint: 'Adds photos, a description, an online price and variants (colour, size) to items. Keep OFF if you sell only in the shop; the item form stays as it is.',
         onlineCatalogKind: 'What do you sell online?',
         onlineCatalogKindHint: 'Picks the details the item form suggests, such as Size for clothes or Storage for phones. You can still type any detail.',
         catalogKinds: {
@@ -3302,8 +3300,6 @@ const dictionaries = {
         defaultTaxRate: 'पूर्वनिर्धारित VAT %',
         autoPrintKot: 'पठाउँदा KOT आफैं प्रिन्ट गर्नुहोस्',
         autoPrintKotHint: 'बाँकी आइटम पठाउँदा किचन टिकट आफैं प्रिन्ट हुन्छ।',
-        onlineSelling: 'अनलाइन बिक्री',
-        onlineSellingHint: 'आइटममा फोटो, विवरण, अनलाइन मूल्य र भेरियन्ट (रङ, साइज) थप्छ। पसलमा मात्र बेच्नुहुन्छ भने बन्द राख्नुहोस्; आइटम फारम जस्ताको तस्तै रहन्छ।',
         onlineCatalogKind: 'अनलाइन के बेच्नुहुन्छ?',
         onlineCatalogKindHint: 'आइटम फारमले सुझाउने विवरण छान्छ, जस्तै कपडाको लागि साइज वा फोनको लागि स्टोरेज। जुनसुकै विवरण पनि लेख्न सकिन्छ।',
         catalogKinds: {
