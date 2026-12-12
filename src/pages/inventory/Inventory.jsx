@@ -66,6 +66,7 @@ import {
 import OnlineStoreSection from "../../components/inventory/OnlineStoreSection.jsx";
 import VariantsEditor from "../../components/inventory/VariantsEditor.jsx";
 import ProductSpecsSection from "../../components/inventory/ProductSpecsSection.jsx";
+import ShopWindowSection from "../../components/inventory/ShopWindowSection.jsx";
 import { CATALOG_KINDS, getCatalogKind, readCatalogKind } from "../../lib/inventory/catalogKinds.js";
 import VariantQuickList from "../../components/inventory/VariantQuickList.jsx";
 import ProductGroupPage from "../../components/inventory/ProductGroupPage.jsx";
@@ -73,6 +74,7 @@ import { readVariants } from "../../lib/inventory/variantGroup.js";
 import {
   buildOnlineFields,
   cleanSpecifications,
+  colourOptionValues,
   SPECS_MAX,
   isOnlineSellingEnabled,
   makeEmptyOnline,
@@ -245,9 +247,9 @@ export default function Inventory() {
   const { t } = useI18n();
   const { canManageFeature, canViewFeature, businessId } = useAuth();
   const { businessProfile, settings: businessSettings } = useBusinessSettings();
-  // "Sell online" in Settings. Off for every shop until it is switched on;
-  // while off, the item form and what it sends stay exactly as before.
-  const onlineSelling = isOnlineSellingEnabled(businessSettings);
+  // The Online store add-on. Without it, the item form and what it sends
+  // stay exactly as before.
+  const onlineSelling = isOnlineSellingEnabled(businessProfile);
   // What the shop sells online (clothes, phones, ...) picks the suggested
   // variant options and specifications in the item form. One item can pick
   // another type (a phone shop adding covers), only for the suggestions.
@@ -421,7 +423,7 @@ export default function Inventory() {
       ...(categoryFilter !== "all" ? { category: categoryFilter } : {}),
       ...(stockFilter !== "all" ? { stock: stockFilter } : {}),
       // One row per product: an item with variants is listed once and opens
-      // into its variants. Shops without "Sell online" have no variants, so
+      // into its variants. Shops without the Online store add-on have no variants, so
       // their request stays exactly as before.
       ...(onlineSelling ? { topLevel: true } : {}),
     }),
@@ -450,8 +452,11 @@ export default function Inventory() {
   const itemFormRef = useRef(null);
   const invalidJumpRef = useRef(false);
   const [itemKindId, setItemKindId] = useState("");
-  // Online store fields and variant groups (only used with "Sell online").
+  // Online store fields and variant groups (only used with the Online store add-on).
   const [online, setOnline] = useState(makeEmptyOnline);
+  // The online fields as loaded; shop-window fields are sent only if they differ.
+  const onlineInitial = useRef(makeEmptyOnline());
+  const [brands, setBrands] = useState([]);
   const [specsError, setSpecsError] = useState("");
   const [itemMode, setItemMode] = useState("single"); // 'single' | 'group'
   const [variantNames, setVariantNames] = useState([""]);
@@ -467,6 +472,21 @@ export default function Inventory() {
   const isGroupForm = itemMode === "group";
   const catalogKind = getCatalogKind(itemKindId || shopCatalogKindId);
 
+  useEffect(() => {
+    if (!isOpen || !onlineSelling) return undefined;
+    let active = true;
+    api.getBrands()
+      .then((result) => {
+        if (active) setBrands(Array.isArray(result?.brands) ? result.brands : []);
+      })
+      .catch(() => {
+        if (active) setBrands([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, onlineSelling]);
+
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
 
@@ -479,7 +499,7 @@ export default function Inventory() {
       // Its lowStockCount only covers items with 0 < stock <= threshold, so we
       // also count the `stock=out` list to include items with stock 0 (out of
       // stock) in the low-stock card.
-      // With "Sell online" the list shows one row per product, so the cards
+      // With the Online store add-on the list shows one row per product, so the cards
       // count the same way: an item with variants is one item.
       const topLevelParam = onlineSelling ? { topLevel: true } : {};
       const [statsRes, allProductsRes, lowRes, outRes, popularRes, salesRes, servicesRes] = await Promise.all([
@@ -609,7 +629,7 @@ export default function Inventory() {
 
       const backendLeastPopular =
         statsRes?.leastPopularCount ?? statsRes?.unsoldCount ?? statsRes?.unsoldProductsCount;
-      // The server counts each variant on its own; with "Sell online" the
+      // The server counts each variant on its own; with the Online store add-on the
       // list shows one row per product, so count the same rows it does.
       const resolvedLeastPopular =
         !onlineSelling && backendLeastPopular != null && Number(backendLeastPopular) > 0
@@ -1229,6 +1249,7 @@ export default function Inventory() {
   };
 
   const resetOnlineState = () => {
+    onlineInitial.current = makeEmptyOnline();
     setOnline(makeEmptyOnline());
     setSpecsError("");
     setFormStep("basics");
@@ -1248,7 +1269,7 @@ export default function Inventory() {
   };
 
   // One item or an item with variants. Only offered when adding an item with
-  // "Sell online" on. A group has no item code of its own.
+  // the Online store add-on. A group has no item code of its own.
   const changeItemMode = (mode) => {
     if (mode === itemMode) return;
     setItemMode(mode);
@@ -1272,6 +1293,7 @@ export default function Inventory() {
   // The online and variant parts of the form for a saved item. Variant
   // details (stock per variant) come with the item's detail.
   const applyOnlineProduct = (product, { detail = false } = {}) => {
+    onlineInitial.current = productToOnline(product);
     setOnline(productToOnline(product));
     setEditingOnlineAvailable(
       product.onlineAvailable === undefined ? undefined : product.onlineAvailable,
@@ -1549,7 +1571,7 @@ export default function Inventory() {
       });
       // Shops that do not sell online send exactly what they always sent.
       if (onlineSelling) {
-        payload = { ...payload, ...buildOnlineFields(online) };
+        payload = { ...payload, ...buildOnlineFields(online, onlineInitial.current) };
       }
       if (variantOptionsDraft) {
         const options = Object.fromEntries(
@@ -1740,7 +1762,7 @@ export default function Inventory() {
         ...groupBase,
         name: groupName,
         sku: editingId ? String(form.itemCode || "").trim() : "",
-        ...(onlineSelling ? buildOnlineFields(online) : {}),
+        ...(onlineSelling ? buildOnlineFields(online, onlineInitial.current) : {}),
         ...(editingId ? {} : { isVariantGroup: true, openingStock: 0 }),
       };
 
@@ -3775,6 +3797,16 @@ export default function Inventory() {
                   salePrice={form.salePrice === "0" ? "" : form.salePrice}
                   isVariantGroup={isGroupForm}
                   onlineAvailable={editingId ? editingOnlineAvailable : undefined}
+                />
+              ) : null}
+
+              {onlineSelling ? (
+                <ShopWindowSection
+                  value={online}
+                  onChange={(patch) => setOnline((previous) => ({ ...previous, ...patch }))}
+                  brands={brands}
+                  isVariantGroup={isGroupForm}
+                  swatchOptions={isGroupForm ? colourOptionValues(variantNames, variantRows, groupVariants) : []}
                 />
               ) : null}
 

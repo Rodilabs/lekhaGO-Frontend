@@ -31,7 +31,7 @@ describe('ProductSpecsSection', () => {
     expect(screen.queryByRole('button', { name: 'Fabric' })).toBeNull();
     await user.type(screen.getByRole('textbox', { name: 'Fabric' }), 'Cotton');
 
-    expect(buildOnlineFields(latest).specifications).toEqual([{ name: 'Fabric', value: 'Cotton' }]);
+    expect(buildOnlineFields(latest).specs).toEqual([{ label: 'Fabric', value: 'Cotton' }]);
   });
 
   it('turns Enter and commas into tags, once each', async () => {

@@ -6,7 +6,7 @@ import { DESCRIPTION_MAX, cleanSlugInput, slugFromName } from '@/lib/inventory/o
 /**
  * The "Online store" part of the item form: whether the item shows online,
  * its online price, description, web address, units held back and weight.
- * Shown only when the business has switched on "Sell online".
+ * Shown only when the business has the Online store add-on.
  */
 export default function OnlineStoreSection({
   value,

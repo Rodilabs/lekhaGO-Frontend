@@ -1,25 +1,32 @@
 // Online-selling fields on an item (photos, description, online price, web
 // address) and variant groups (one item in several colours or sizes).
 //
-// Everything here is used only when the business has switched on
-// "Sell online" in Settings. Shops that sell only at the counter never see
-// these fields, and their item payload stays exactly as it was.
+// Everything here is used only when the business has the Online store
+// add-on. Shops that sell only at the counter never see these fields, and
+// their item payload stays exactly as it was.
 
+import { hasOnlineStoreAddon } from "../onlineStore/access.js";
 import { mediaToFields, readProductMedia } from "./mediaTools.js";
 
 export const MAX_PRODUCT_IMAGES = 8;
 export const MAX_VARIANT_OPTIONS = 3;
 export const DESCRIPTION_MAX = 5000;
 export const VARIANT_TEXT_MAX = 40;
-export const SPECS_MAX = 30;
-export const SPEC_NAME_MAX = 60;
-export const SPEC_VALUE_MAX = 200;
-export const TAGS_MAX = 20;
+export const SPECS_MAX = 60;
+export const SPEC_NAME_MAX = 80;
+export const SPEC_VALUE_MAX = 300;
+export const TAGS_MAX = 30;
 export const TAG_MAX = 40;
+export const COMPATIBLE_MAX = 50;
+export const COMPATIBLE_TEXT_MAX = 80;
+export const SHORT_TEXT_MAX = 120;
+export const SEO_TITLE_MAX = 200;
+export const SEO_DESCRIPTION_MAX = 500;
+export const NAME_NE_MAX = 255;
 
-/** Whether this business has switched on "Sell online" in Settings. */
-export function isOnlineSellingEnabled(settings) {
-  return settings?.uiPreferences?.onlineSelling === true;
+/** Whether this business has the Online store add-on. */
+export function isOnlineSellingEnabled(profile) {
+  return hasOnlineStoreAddon(profile);
 }
 
 export function makeEmptyOnline() {
@@ -34,6 +41,27 @@ export function makeEmptyOnline() {
     weightGrams: "",
     specifications: [],
     tags: [],
+    ...makeEmptyShopWindow(),
+  };
+}
+
+/** Shop-window fields (brand, was price, search text, Nepali text…). */
+export function makeEmptyShopWindow() {
+  return {
+    brandId: "",
+    compareAtPrice: "",
+    series: "",
+    productType: "",
+    compatibleWith: [],
+    seoTitle: "",
+    seoDescription: "",
+    codAllowed: true,
+    isFeatured: false,
+    optionSwatches: {},
+    nameNe: "",
+    descriptionNe: "",
+    // Saved translations, so other languages survive a save.
+    translations: null,
   };
 }
 
@@ -68,15 +96,43 @@ export function productToOnline(product = {}) {
     slug: String(product?.slug || ""),
     onlineStockBuffer: numberText(product?.onlineStockBuffer, "0"),
     weightGrams: numberText(product?.weightGrams),
-    specifications: readSpecifications(product?.specifications),
+    specifications: readSpecifications(product?.specs),
     tags: readTags(product?.tags),
+    ...productToShopWindow(product),
+  };
+}
+
+const plainObject = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : null);
+
+export function productToShopWindow(product = {}) {
+  const translations = plainObject(product?.translations);
+  const swatches = plainObject(product?.optionSwatches) || {};
+  return {
+    brandId: String(product?.brandId || ""),
+    compareAtPrice: numberText(product?.compareAtPrice),
+    series: String(product?.series || ""),
+    productType: String(product?.productType || ""),
+    compatibleWith: readTags(product?.compatibleWith),
+    seoTitle: String(product?.seoTitle || ""),
+    seoDescription: String(product?.seoDescription || ""),
+    codAllowed: product?.codAllowed !== false,
+    isFeatured: product?.isFeatured === true,
+    optionSwatches: Object.fromEntries(
+      Object.entries(swatches)
+        .filter(([, values]) => plainObject(values))
+        .map(([option, values]) => [option, { ...values }]),
+    ),
+    nameNe: String(translations?.ne?.name || ""),
+    descriptionNe: String(translations?.ne?.description || ""),
+    translations,
   };
 }
 
 // ── Specifications and tags ───────────────────────────────────────────
-// Specifications are { name, value } rows (Fabric: Cotton, RAM: 8 GB) and
-// tags are short words (summer, kurti). They let one form describe any kind
-// of product without a column for every possible detail.
+// Specifications are rows like Fabric: Cotton or RAM: 8 GB (saved as
+// specs: [{ label, value }]) and tags are short words (summer, kurti). They
+// let one form describe any kind of product without a column for every
+// possible detail.
 
 let specSeed = 0;
 export function makeSpecRow(name = "", value = "") {
@@ -84,11 +140,11 @@ export function makeSpecRow(name = "", value = "") {
   return { key: `spec-row-${specSeed}`, name, value };
 }
 
-/** Saved specifications as editable rows. */
+/** Saved specs as editable rows. */
 export function readSpecifications(list) {
   return (Array.isArray(list) ? list : [])
-    .filter((entry) => entry && String(entry.name ?? "").trim())
-    .map((entry) => makeSpecRow(String(entry.name).trim(), String(entry.value ?? "").trim()));
+    .filter((entry) => entry && String(entry.label ?? "").trim())
+    .map((entry) => makeSpecRow(String(entry.label).trim(), String(entry.value ?? "").trim()));
 }
 
 /** Saved tags, trimmed, without blanks. */
@@ -113,7 +169,7 @@ export function cleanSpecifications(rows = []) {
     if (!name || !value) return { specifications, error: "incomplete" };
     if (seen.has(name.toLowerCase())) return { specifications, error: "duplicate" };
     seen.add(name.toLowerCase());
-    specifications.push({ name, value });
+    specifications.push({ label: name, value });
   }
   if (specifications.length > SPECS_MAX) return { specifications, error: "tooMany" };
   return { specifications, error: "" };
@@ -123,13 +179,13 @@ export function cleanSpecifications(rows = []) {
  * Adds tags typed as "summer, kurti" to the list: trimmed, spaces squeezed,
  * repeats (any case) skipped, at most TAGS_MAX.
  */
-export function addTags(tags = [], text = "") {
+export function addTags(tags = [], text = "", { max = TAGS_MAX, maxLength = TAG_MAX } = {}) {
   const next = [...tags];
   const seen = new Set(next.map((tag) => tag.toLowerCase()));
   for (const part of String(text).split(",")) {
-    const tag = part.trim().replace(/\s+/g, " ").slice(0, TAG_MAX);
+    const tag = part.trim().replace(/\s+/g, " ").slice(0, maxLength);
     if (!tag || seen.has(tag.toLowerCase())) continue;
-    if (next.length >= TAGS_MAX) break;
+    if (next.length >= max) break;
     seen.add(tag.toLowerCase());
     next.push(tag);
   }
@@ -171,11 +227,73 @@ export function slugFromName(name) {
   return cleanSlugInput(name, { final: true });
 }
 
-/** The online fields for a create or update request. */
-export function buildOnlineFields(online = makeEmptyOnline()) {
+const shortText = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max) || null;
+
+/** "#000" or "#000000"; anything else is not a colour. */
+export const SWATCH_COLOUR = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+/** Option names that get colour swatches: Colour, Color, रङ. */
+export function isColourOption(name) {
+  return /colou?r|रङ/i.test(String(name || ""));
+}
+
+function cleanSwatches(swatches = {}) {
+  const out = {};
+  for (const [option, values] of Object.entries(swatches || {})) {
+    const kept = Object.fromEntries(
+      Object.entries(values || {}).filter(([label, colour]) => String(label).trim() && SWATCH_COLOUR.test(String(colour || ""))),
+    );
+    if (Object.keys(kept).length) out[option] = kept;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** translations with the Nepali name and description put in; other languages kept. */
+function mergeTranslations(saved, nameNe, descriptionNe) {
+  const out = { ...(plainObject(saved) || {}) };
+  const ne = { ...(plainObject(out.ne) || {}) };
+  const name = shortText(nameNe, NAME_NE_MAX);
+  const description = String(descriptionNe ?? "").trim().slice(0, DESCRIPTION_MAX);
+  if (name) ne.name = name;
+  else delete ne.name;
+  if (description) ne.description = description;
+  else delete ne.description;
+  if (Object.keys(ne).length) out.ne = ne;
+  else delete out.ne;
+  return Object.keys(out).length ? out : null;
+}
+
+/** Shop-window fields as the server takes them. */
+function shopWindowFields(online) {
+  return {
+    brandId: String(online.brandId || "") || null,
+    compareAtPrice: toPrice(online.compareAtPrice),
+    series: shortText(online.series, SHORT_TEXT_MAX),
+    productType: shortText(online.productType, SHORT_TEXT_MAX),
+    compatibleWith: readTags(online.compatibleWith).slice(0, COMPATIBLE_MAX),
+    specs: cleanSpecifications(online.specifications).specifications,
+    tags: readTags(online.tags).slice(0, TAGS_MAX),
+    seoTitle: shortText(online.seoTitle, SEO_TITLE_MAX),
+    seoDescription: shortText(online.seoDescription, SEO_DESCRIPTION_MAX),
+    codAllowed: online.codAllowed !== false,
+    isFeatured: online.isFeatured === true,
+    optionSwatches: cleanSwatches(online.optionSwatches),
+    translations: mergeTranslations(online.translations, online.nameNe, online.descriptionNe),
+  };
+}
+
+const emptyList = (value) => (Array.isArray(value) && !value.length ? null : value);
+const sameValue = (a, b) => JSON.stringify(emptyList(a) ?? null) === JSON.stringify(emptyList(b) ?? null);
+
+/**
+ * The online fields for a create or update request. Shop-window fields go
+ * only when they differ from `initial` (the item as loaded, or an empty
+ * form for a new item), so saving an item nobody touched changes nothing.
+ */
+export function buildOnlineFields(online = makeEmptyOnline(), initial = makeEmptyOnline()) {
   const { images, imageUrl, videos } = mediaToFields(online.media);
   const description = String(online.description || "").trim().slice(0, DESCRIPTION_MAX);
-  return {
+  const fields = {
     showOnline: online.showOnline === true,
     onlinePrice: toPrice(online.onlinePrice),
     description: description || null,
@@ -185,9 +303,13 @@ export function buildOnlineFields(online = makeEmptyOnline()) {
     slug: cleanSlugInput(online.slug, { final: true }) || null,
     onlineStockBuffer: toWholeNumber(online.onlineStockBuffer, 0),
     weightGrams: toWholeNumber(online.weightGrams, null),
-    specifications: cleanSpecifications(online.specifications).specifications,
-    tags: readTags(online.tags).slice(0, TAGS_MAX),
   };
+  const next = shopWindowFields(online);
+  const before = shopWindowFields({ ...makeEmptyOnline(), ...initial });
+  for (const [key, value] of Object.entries(next)) {
+    if (!sameValue(value, before[key])) fields[key] = emptyList(value);
+  }
+  return fields;
 }
 
 /** Moves the photo at `from` to `to`; the first photo is the main one. */
@@ -299,6 +421,30 @@ export function validateVariantDraft({ optionNames = [], rows = [], existing = [
     seen.add(key);
   }
   return { ok: Object.keys(rowErrors).length === 0, optionNames: names, rowErrors, formError: "" };
+}
+
+/**
+ * [{ option: "Colour", values: ["Black", "Red"] }] for a group's colour
+ * options, from its saved variants and the rows being added.
+ */
+export function colourOptionValues(optionNames = [], rows = [], existing = []) {
+  const byOption = new Map();
+  const add = (option, value) => {
+    const name = cleanText(option);
+    const text = cleanText(value);
+    if (!name || !text || !isColourOption(name)) return;
+    const key = name.toLowerCase();
+    if (!byOption.has(key)) byOption.set(key, { option: name, values: [] });
+    const entry = byOption.get(key);
+    if (!entry.values.some((saved) => saved.toLowerCase() === text.toLowerCase())) entry.values.push(text);
+  };
+  for (const variant of existing) {
+    for (const [option, value] of Object.entries(variant?.variantOptions || {})) add(option, value);
+  }
+  for (const row of rows) {
+    optionNames.forEach((option, index) => add(option, row?.values?.[index]));
+  }
+  return [...byOption.values()];
 }
 
 /** Option names already used by a group's variants, in first-seen order. */

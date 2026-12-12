@@ -7,6 +7,8 @@ import {
   buildVariantOptions,
   cleanOptionNames,
   cleanSlugInput,
+  colourOptionValues,
+  isColourOption,
   isOnlineSellingEnabled,
   makeEmptyOnline,
   makeVariantRow,
@@ -21,11 +23,13 @@ import {
 } from './onlineProduct';
 
 describe('isOnlineSellingEnabled', () => {
-  it('is off unless the business switched it on', () => {
+  it('is on only with the Online store add-on', () => {
     expect(isOnlineSellingEnabled(undefined)).toBe(false);
     expect(isOnlineSellingEnabled({})).toBe(false);
-    expect(isOnlineSellingEnabled({ uiPreferences: { onlineSelling: 'true' } })).toBe(false);
-    expect(isOnlineSellingEnabled({ uiPreferences: { onlineSelling: true } })).toBe(true);
+    // The old Settings switch no longer turns anything on.
+    expect(isOnlineSellingEnabled({ uiPreferences: { onlineSelling: true } })).toBe(false);
+    expect(isOnlineSellingEnabled({ addons: ['online_store'] })).toBe(true);
+    expect(isOnlineSellingEnabled({ modules: { onlineStore: true } })).toBe(true);
   });
 });
 
@@ -76,8 +80,6 @@ describe('buildOnlineFields', () => {
       slug: null,
       onlineStockBuffer: 0,
       weightGrams: null,
-      specifications: [],
-      tags: [],
     });
     const fields = buildOnlineFields({
       showOnline: true,
@@ -105,12 +107,16 @@ describe('buildOnlineFields', () => {
       slug: 'item',
       onlineStockBuffer: 1,
       weightGrams: null,
-      specifications: [{ name: 'RAM', value: '8 GB' }],
+      specs: [{ label: 'RAM', value: '8 GB' }],
       tags: ['phone'],
     };
-    const fields = buildOnlineFields(productToOnline(product));
-    expect(fields.specifications).toEqual([{ name: 'RAM', value: '8 GB' }]);
+    const online = productToOnline(product);
+    // Against an empty form (a new item) the specs and tags are sent…
+    const fields = buildOnlineFields(online);
+    expect(fields.specs).toEqual([{ label: 'RAM', value: '8 GB' }]);
     expect(fields.tags).toEqual(['phone']);
+    // …against the item as loaded, nothing changed, so they are left out.
+    expect(buildOnlineFields(online, productToOnline(product))).not.toHaveProperty('specs');
     expect(fields).toMatchObject({
       showOnline: true,
       onlinePrice: 99,
@@ -136,7 +142,7 @@ describe('specifications and tags', () => {
       makeSpecRow('', ''),
       makeSpecRow('Fit', 'Regular'),
     ])).toEqual({
-      specifications: [{ name: 'Fabric', value: 'Cotton' }, { name: 'Fit', value: 'Regular' }],
+      specifications: [{ label: 'Fabric', value: 'Cotton' }, { label: 'Fit', value: 'Regular' }],
       error: '',
     });
     expect(cleanSpecifications([makeSpecRow('Fabric', '')]).error).toBe('incomplete');
@@ -146,8 +152,77 @@ describe('specifications and tags', () => {
 
   it('adds comma-separated tags once each, any case', () => {
     expect(addTags(['Summer'], ' summer, Kurti ,, new   arrival')).toEqual(['Summer', 'Kurti', 'new arrival']);
-    const full = Array.from({ length: 20 }, (_, i) => `t${i}`);
-    expect(addTags(full, 'one more')).toHaveLength(20);
+    const full = Array.from({ length: 30 }, (_, i) => `t${i}`);
+    expect(addTags(full, 'one more')).toHaveLength(30);
+  });
+});
+
+describe('shop-window fields', () => {
+  const saved = {
+    name: 'iPhone 15 cover',
+    brandId: 'b1',
+    compareAtPrice: 900,
+    series: 'iPhone 15',
+    compatibleWith: ['iPhone 15', 'iPhone 15 Pro'],
+    codAllowed: false,
+    isFeatured: true,
+    optionSwatches: { Colour: { Black: '#000000' } },
+    translations: { ne: { name: 'कभर', description: 'राम्रो' }, hi: { name: 'कवर' } },
+  };
+
+  it('reads saved values, with cash on delivery on by default', () => {
+    expect(productToOnline({}).codAllowed).toBe(true);
+    const online = productToOnline(saved);
+    expect(online).toMatchObject({
+      brandId: 'b1',
+      compareAtPrice: '900',
+      compatibleWith: ['iPhone 15', 'iPhone 15 Pro'],
+      codAllowed: false,
+      isFeatured: true,
+      nameNe: 'कभर',
+      descriptionNe: 'राम्रो',
+    });
+  });
+
+  it('sends nothing for an item nobody touched', () => {
+    const fields = buildOnlineFields(productToOnline(saved), productToOnline(saved));
+    for (const key of ['brandId', 'compareAtPrice', 'series', 'productType', 'compatibleWith', 'specs', 'tags',
+      'seoTitle', 'seoDescription', 'codAllowed', 'isFeatured', 'optionSwatches', 'translations']) {
+      expect(fields).not.toHaveProperty(key);
+    }
+    // A new item with an empty form sends none either.
+    expect(Object.keys(buildOnlineFields(makeEmptyOnline()))).not.toContain('codAllowed');
+  });
+
+  it('sends only what changed, keeping other languages', () => {
+    const initial = productToOnline(saved);
+    const fields = buildOnlineFields({ ...initial, nameNe: 'नयाँ कभर', brandId: '', compatibleWith: [] }, initial);
+    expect(fields.translations).toEqual({ ne: { name: 'नयाँ कभर', description: 'राम्रो' }, hi: { name: 'कवर' } });
+    expect(fields.brandId).toBeNull();
+    expect(fields.compatibleWith).toBeNull();
+    expect(fields).not.toHaveProperty('isFeatured');
+  });
+
+  it('drops swatches that are not colours', () => {
+    const initial = productToOnline(saved);
+    const fields = buildOnlineFields({
+      ...initial,
+      optionSwatches: { Colour: { Black: '#000000', Red: 'red', Blue: '#00f' } },
+    }, initial);
+    expect(fields.optionSwatches).toEqual({ Colour: { Black: '#000000', Blue: '#00f' } });
+    expect(isColourOption('Colour')).toBe(true);
+    expect(isColourOption('color')).toBe(true);
+    expect(isColourOption('रङ')).toBe(true);
+    expect(isColourOption('Size')).toBe(false);
+  });
+
+  it('lists colour values from saved variants and new rows, once each', () => {
+    expect(colourOptionValues(
+      ['Colour', 'Size'],
+      [{ values: ['Red', 'L'] }, { values: ['black', 'M'] }, { values: ['', 'S'] }],
+      [{ variantOptions: { Colour: 'Black', Size: 'L' } }],
+    )).toEqual([{ option: 'Colour', values: ['Black', 'Red'] }]);
+    expect(colourOptionValues(['Size'], [{ values: ['L'] }])).toEqual([]);
   });
 });
 

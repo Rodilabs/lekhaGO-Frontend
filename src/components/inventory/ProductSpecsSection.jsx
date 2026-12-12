@@ -17,7 +17,7 @@ import {
  * Details any kind of shop can describe without a column for each one:
  * specifications as name and value rows (Fabric: Cotton, RAM: 8 GB) and tags
  * (summer, kurti). The shop's catalog kind suggests common names, but every
- * name can be typed freely. Shown only with "Sell online" on.
+ * name can be typed freely. Shown only with the Online store add-on.
  */
 export default function ProductSpecsSection({
   specifications = [],
