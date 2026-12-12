@@ -156,6 +156,9 @@ const FEATURE_PERMISSION_MAP = {
   barcodes: 'barcodes',
   students: 'students',
   studentAttendance: 'studentAttendance',
+  // Online store add-on: website orders become sales, so the server checks
+  // the Sales permission for them.
+  onlineOrders: 'sales',
 };
 
 const SUBSCRIPTION_FEATURE_ALIASES = {
@@ -176,6 +179,9 @@ const SUBSCRIPTION_FEATURE_ALIASES = {
   // plans do not gate it separately.
   students: 'services',
   studentAttendance: 'services',
+  // The online store add-on is switched on per business; its orders become
+  // sales, so the plan's sales feature covers it.
+  onlineOrders: 'sales',
 };
 
 function asObject(value) {

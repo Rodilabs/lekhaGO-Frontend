@@ -38,6 +38,7 @@ export const HotelRooms = lazy(() => import('../pages/hotel/HotelRooms'));
 export const HotelStay = lazy(() => import('../pages/hotel/HotelStay'));
 export const HotelHousekeeping = lazy(() => import('../pages/hotel/HotelHousekeeping'));
 export const Students = lazy(() => import('../pages/students/Students'));
+export const OnlineOrders = lazy(() => import('../pages/onlineOrders/OnlineOrders'));
 export const StudentDetail = lazy(() => import('../pages/students/StudentDetail'));
 export const StudentAttendance = lazy(() => import('../pages/students/StudentAttendance'));
 export const StudentAttendanceHistory = lazy(() => import('../pages/students/StudentAttendanceHistory'));

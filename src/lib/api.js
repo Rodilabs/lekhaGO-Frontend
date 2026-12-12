@@ -1751,6 +1751,91 @@ export const api = {
       },
     });
   },
+  // A product photo or short video. Videos are made smaller on the server;
+  // start / end (seconds) keep part of a video and mute takes the sound out.
+  // The text fields go before the file so the server reads them first.
+  uploadMedia: (file, { start, end, mute } = {}) => {
+    const formData = new FormData();
+    if (Number.isFinite(start)) formData.append("start", String(start));
+    if (Number.isFinite(end)) formData.append("end", String(end));
+    if (mute) formData.append("mute", "true");
+    formData.append("file", file);
+
+    return request("/api/uploads/media", {
+      method: "POST",
+      body: formData,
+      headers: {
+        "Content-Type": "",
+      },
+    });
+  },
+  // ── Online store add-on (/api/online-store): website, payments, brands, orders ──
+  getOnlineOrderSummary: () => request("/api/online-store/orders/summary"),
+  getOnlineOrders: ({ status = "", q = "", review = false, from = "", to = "", page = 1, limit = 25 } = {}) => {
+    const query = new URLSearchParams();
+    if (status) query.set("status", status);
+    if (q) query.set("q", q);
+    if (review) query.set("payment", "review");
+    if (from) query.set("from", from);
+    if (to) query.set("to", to);
+    query.set("page", String(page));
+    query.set("limit", String(limit));
+    return request(`/api/online-store/orders?${query.toString()}`);
+  },
+  getOnlineOrder: (orderNumber) => request(`/api/online-store/orders/${orderNumber}`),
+  // body: { status, note?, items?: [{ itemId, serialIds }], bankId? }
+  changeOnlineOrderStatus: (orderNumber, body) =>
+    request(
+      `/api/online-store/orders/${orderNumber}/status`,
+      { method: "POST", body: JSON.stringify(body) },
+      mutationConfig(["sales", "products", "parties"]),
+    ),
+  updateOnlineOrderNote: (orderNumber, staffNote) =>
+    request(`/api/online-store/orders/${orderNumber}`, {
+      method: "PATCH",
+      body: JSON.stringify({ staffNote }),
+    }),
+  // action: "approve" | "reject" (reject needs a note the shopper sees)
+  reviewOnlineOrderPayment: (orderNumber, action, note = "") =>
+    request(
+      `/api/online-store/orders/${orderNumber}/payment`,
+      { method: "POST", body: JSON.stringify({ action, ...(note ? { note } : {}) }) },
+      mutationConfig(["sales", "parties"]),
+    ),
+  getStorefront: () => request("/api/online-store/storefront"),
+  saveStorefront: (body) =>
+    request("/api/online-store/storefront", { method: "PUT", body: JSON.stringify(body) }),
+  uploadStoreQrImage: (file) => {
+    const formData = new FormData();
+    formData.append("image", file);
+    return request("/api/online-store/storefront/qr-image", {
+      method: "POST",
+      body: formData,
+      headers: { "Content-Type": "" },
+    });
+  },
+  getStorePaymentAccounts: () => request("/api/online-store/payment-accounts"),
+  saveStorePaymentAccount: (provider, body) =>
+    request(`/api/online-store/payment-accounts/${provider}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteStorePaymentAccount: (provider) =>
+    request(`/api/online-store/payment-accounts/${provider}`, { method: "DELETE" }),
+  getBrands: () => request("/api/online-store/brands"),
+  createBrand: (body) => request("/api/online-store/brands", { method: "POST", body: JSON.stringify(body) }),
+  updateBrand: (id, body) =>
+    request(`/api/online-store/brands/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteBrand: (id) => request(`/api/online-store/brands/${id}`, { method: "DELETE" }),
+  brandsFromCompanyNames: () =>
+    request("/api/online-store/brands/from-company-names", { method: "POST", body: JSON.stringify({}) }),
+  getStoreCategories: () => request("/api/online-store/categories"),
+  updateStoreCategory: (id, body) =>
+    request(`/api/online-store/categories/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  // Serial numbers in stock for one product (phones and other tracked items).
+  getProductSerials: (productId, { status = "in_stock", search = "", limit = 200 } = {}) => {
+    const query = new URLSearchParams({ productId, status, limit: String(limit) });
+    if (search) query.set("search", search);
+    return request(`/api/serials?${query.toString()}`);
+  },
+
   uploadAttachments: (files) => {
     const formData = new FormData();
     Array.from(files || []).forEach((file) => {

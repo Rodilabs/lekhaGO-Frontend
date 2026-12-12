@@ -2,6 +2,10 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
+// Open dialogs, newest last. Escape closes only the newest one, so a dialog
+// opened over another (a photo editor over the item form) never closes both.
+const openDialogs: object[] = [];
+
 interface DialogProps {
     isOpen: boolean;
     onClose: () => void;
@@ -26,12 +30,23 @@ export const Dialog = ({
                            footer,
 }: DialogProps) => {
     const dialogRef = useRef<HTMLDivElement>(null);
+    const tokenRef = useRef<object>({});
+
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        const token = tokenRef.current;
+        openDialogs.push(token);
+        return () => {
+            const index = openDialogs.lastIndexOf(token);
+            if (index >= 0) openDialogs.splice(index, 1);
+        };
+    }, [isOpen]);
 
     // Close on Escape key
     useEffect(() => {
         const handleEscape = (e: KeyboardEvent) => {
-            if (e.key === 'Escape' && isOpen) {
-                onClose();
+            if (e.key === 'Escape' && isOpen && openDialogs[openDialogs.length - 1] === tokenRef.current) {
+                onClose?.();
             }
         };
         document.addEventListener('keydown', handleEscape);
