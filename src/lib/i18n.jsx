@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { studentsEn } from './students/strings.js';
 import { onlineOrdersEn, onlineOrdersNe } from './onlineStore/strings.js';
 import { accountsEn, accountsNe } from './accounts/strings.js';
+import { openingCashEn, openingCashNe } from './finance/openingCashStrings.js';
 
 const dictionaries = {
   en: {
@@ -3047,6 +3048,7 @@ const dictionaries = {
     students: studentsEn,
     onlineOrders: onlineOrdersEn,
     accounts: accountsEn,
+    openingCash: openingCashEn,
   },
   ne: {
     locale: 'नेपाली',
@@ -6034,6 +6036,7 @@ const dictionaries = {
     },
     onlineOrders: onlineOrdersNe,
     accounts: accountsNe,
+    openingCash: openingCashNe,
   },
 };
 

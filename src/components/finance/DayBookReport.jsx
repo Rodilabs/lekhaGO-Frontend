@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
+  CalendarClock,
+  History,
   ArrowUpRight,
   Download,
   Landmark,
@@ -27,6 +29,20 @@ import { useAuth } from "../../lib/auth";
 import { useBusinessSettings } from "../../lib/business/businessSettings";
 import { todayISODate, formatMaybeDate } from "../../lib/dates/datetime";
 import { printElement } from "../../lib/print/print";
+import ConfirmDialog from "../ui/ConfirmDialog.jsx";
+import OpeningCashDialog from "./OpeningCashDialog.jsx";
+import OpeningCashHistoryPanel from "./OpeningCashHistoryPanel.jsx";
+import CashChoicesBreakdown from "./CashChoicesBreakdown.jsx";
+import { useOptionalSnackbar } from "../../lib/snackbar.jsx";
+import { useReportFormat } from "../../lib/accounts/format.js";
+import {
+  choiceEntryText,
+  getErrorMessage,
+  hasCashChoices,
+  isOpeningCashUnavailable,
+  placeChoiceRows,
+  removeConfirmText,
+} from "../../lib/finance/openingCash";
 
 const PAGE_SIZE = 25;
 
@@ -45,6 +61,13 @@ const EMPTY_REPORT = Object.freeze({
 });
 
 const ACCOUNT_ICONS = { cash: Wallet, bank: Landmark, other: WalletCards };
+
+// Every screen that shows cash in hand reads one of these.
+const CASH_TAGS = ["day-book", "reports", "financial-statements", "dashboard", "day-book-cash-adjustments"];
+
+// Set when the server answers 503 (its opening cash table is not there yet):
+// the opening cash controls stay hidden until the page is loaded again.
+let openingCashUnavailableForPage = false;
 
 function toCsvCell(value) {
   const text = value == null ? "" : String(value);
@@ -77,8 +100,10 @@ function downloadCsv(rows, filename) {
  */
 export default function DayBookReport() {
   const { t } = useI18n();
-  const { businessId, canManageFeature } = useAuth();
+  const { businessId, canManageFeature, role } = useAuth();
   const { settings, saveSettings } = useBusinessSettings();
+  const snackbar = useOptionalSnackbar();
+  const { date: formatDate } = useReportFormat();
 
   const [range, setRange] = useState(() => ({ from: todayISODate(), to: todayISODate() }));
   const [search, setSearch] = useState("");
@@ -98,9 +123,20 @@ export default function DayBookReport() {
   const [cashNotice, setCashNotice] = useState("");
   const [cashError, setCashError] = useState("");
 
+  // Opening cash for one day (reset, add or set), separate from the shop-wide
+  // opening cash above. Seeing needs reports view; saving needs reports manage.
+  const [choiceDialogOpen, setChoiceDialogOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyKey, setHistoryKey] = useState(0);
+  const [removeTarget, setRemoveTarget] = useState(null);
+  const [removing, setRemoving] = useState(false);
+  const [choiceError, setChoiceError] = useState("");
+  const [choicesUnavailable, setChoicesUnavailable] = useState(openingCashUnavailableForPage);
+
   const printRef = useRef(null);
   const requestId = useRef(0);
   const canSetOpeningCash = canManageFeature?.("settings") ?? false;
+  const canManageCashChoices = role === "owner" || (canManageFeature?.("reports") ?? false);
   const symbol = t("currency.symbol");
   const money = useCallback((value) => formatCurrency(value, { symbol }), [symbol]);
 
@@ -190,6 +226,20 @@ export default function DayBookReport() {
     && (!direction || entry.kind === direction)
   ));
   const isRange = Boolean(report.from && report.to && report.from !== report.to);
+  // Older servers send no cashAdjustments; then nothing about day choices shows.
+  const supportsCashChoices = Array.isArray(report.cashAdjustments) && !choicesUnavailable;
+  const cashAdjustments = useMemo(
+    () => (Array.isArray(report.cashAdjustments) ? report.cashAdjustments : []),
+    [report.cashAdjustments],
+  );
+  // Choices are notes about cash, so they sit out any narrower list.
+  const showChoiceRows = cashAdjustments.length > 0
+    && (!accountId || accountId === "cash")
+    && !direction
+    && !appliedSearch;
+  const entryRows = showChoiceRows
+    ? placeChoiceRows(entries, cashAdjustments, { page })
+    : entries.map((entry) => ({ type: "entry", entry }));
   // A bank's stored balance is a live figure, so it only lines up with a
   // closing balance when the span ends today.
   const endsToday = (report.to || range.to) === todayISODate();
@@ -262,6 +312,48 @@ export default function DayBookReport() {
       setCashSaving(false);
     }
   };
+
+  const markChoicesUnavailable = useCallback((message) => {
+    openingCashUnavailableForPage = true;
+    setChoicesUnavailable(true);
+    setChoiceDialogOpen(false);
+    setRemoveTarget(null);
+    if (message) setChoiceError(message);
+  }, []);
+
+  const refreshCash = useCallback(async () => {
+    invalidateApiCache(CASH_TAGS);
+    setHistoryKey((key) => key + 1);
+    await load({ force: true });
+  }, [load]);
+
+  const handleChoiceSaved = async () => {
+    setChoiceDialogOpen(false);
+    setChoiceError("");
+    snackbar?.showSnackbar?.({ title: t("openingCash.saved"), tone: "success" });
+    await refreshCash();
+  };
+
+  const handleRemoveChoice = async () => {
+    if (!removeTarget) return;
+    setRemoving(true);
+    setChoiceError("");
+    try {
+      await api.deleteDayBookCashAdjustment(removeTarget.id);
+      setRemoveTarget(null);
+      snackbar?.showSnackbar?.({ title: t("openingCash.removed"), tone: "success" });
+      await refreshCash();
+    } catch (err) {
+      const message = getErrorMessage(err, t("openingCash.removeFailed"));
+      setRemoveTarget(null);
+      if (isOpeningCashUnavailable(err)) markChoicesUnavailable(message);
+      else setChoiceError(message);
+    } finally {
+      setRemoving(false);
+    }
+  };
+
+  const choiceDefaultDate = range.from === range.to ? range.from : todayISODate();
 
   const handlePrint = () => {
     printElement(printRef.current);
@@ -477,6 +569,29 @@ export default function DayBookReport() {
             </p>
           </div>
 
+          {supportsCashChoices ? (
+            <div className="flex flex-wrap items-center justify-end gap-2 print:hidden">
+              <button
+                type="button"
+                className="inline-flex min-h-[36px] items-center gap-1.5 px-1 text-xs font-semibold text-primary-700 underline-offset-2 hover:underline dark:text-primary-200"
+                onClick={() => setHistoryOpen(true)}
+              >
+                <History size={13} /> {t("openingCash.historyLink")}
+              </button>
+              {canManageCashChoices ? (
+                <button
+                  type="button"
+                  className="btn-secondary min-h-[36px] gap-2 text-xs"
+                  onClick={() => { setChoiceError(""); setChoiceDialogOpen(true); }}
+                >
+                  <CalendarClock size={13} /> {t("openingCash.setButton")}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {choiceError ? <Notice title={choiceError} tone="error" /> : null}
+
           {loading && !accounts.length ? (
             <div className="card flex items-center gap-2 text-sm text-secondary-500">
               <Loader2 size={16} className="animate-spin" /> {t("common.loading")}
@@ -492,6 +607,14 @@ export default function DayBookReport() {
                   onSelect={() => toggleAccount(account.id)}
                   money={money}
                   t={t}
+                  cashChoices={account.type === "cash" && hasCashChoices(account, cashAdjustments) ? {
+                    adjustments: cashAdjustments,
+                    isRange,
+                    rangeStart: report.from || range.from,
+                    canManage: canManageCashChoices && !choicesUnavailable,
+                    onRemove: setRemoveTarget,
+                    formatDate,
+                  } : null}
                 />
               ))}
             </div>
@@ -600,7 +723,7 @@ export default function DayBookReport() {
             <p className="text-xs text-secondary-500 dark:text-secondary-400">{t("dayBook.entriesFiltered")}</p>
           ) : null}
 
-          {!loading && !entries.length ? (
+          {!loading && !entryRows.length ? (
             <Notice
               title={activeFilters.length ? t("dayBook.noMatchingEntries") : t("dayBook.noEntries")}
               description={activeFilters.length ? t("dayBook.noMatchingEntriesHint") : t("dayBook.noEntriesHint")}
@@ -621,7 +744,17 @@ export default function DayBookReport() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-secondary-200/70 dark:divide-slate-800/70">
-                  {entries.map((entry) => (
+                  {entryRows.map(({ type, entry, adjustment }) => (type === "choice" ? (
+                    <tr key={`choice-${adjustment.id}`} className="bg-primary/5 dark:bg-primary/10" data-testid="opening-cash-row">
+                      <td className="whitespace-nowrap px-3 py-2 text-xs text-secondary-500">
+                        {formatMaybeDate(adjustment.date, "D MMM")}
+                      </td>
+                      <td colSpan={6} className="px-3 py-2 text-xs italic text-secondary-600 dark:text-secondary-300">
+                        {choiceEntryText(adjustment, t, money)}
+                        {adjustment.note ? <span className="not-italic text-secondary-500"> · {adjustment.note}</span> : null}
+                      </td>
+                    </tr>
+                  ) : (
                     <tr key={entry.id}>
                       <td className="whitespace-nowrap px-3 py-2 text-xs text-secondary-500">
                         {formatMaybeDate(entry.date, "D MMM")}
@@ -639,7 +772,7 @@ export default function DayBookReport() {
                         {entry.kind === "out" ? money(entry.amount) : ""}
                       </td>
                     </tr>
-                  ))}
+                  )))}
                 </tbody>
               </table>
             </div>
@@ -656,6 +789,38 @@ export default function DayBookReport() {
           showPageSize={false}
         />
       ) : null}
+
+      {supportsCashChoices || choiceDialogOpen ? (
+        <OpeningCashDialog
+          isOpen={choiceDialogOpen}
+          onClose={() => setChoiceDialogOpen(false)}
+          defaultDate={choiceDefaultDate}
+          money={money}
+          onSaved={handleChoiceSaved}
+          onUnavailable={markChoicesUnavailable}
+        />
+      ) : null}
+
+      <OpeningCashHistoryPanel
+        open={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        canManage={canManageCashChoices && !choicesUnavailable}
+        money={money}
+        formatDate={formatDate}
+        onRemove={setRemoveTarget}
+        onUnavailable={markChoicesUnavailable}
+        refreshKey={historyKey}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(removeTarget)}
+        onClose={() => setRemoveTarget(null)}
+        onConfirm={handleRemoveChoice}
+        confirming={removing}
+        title={t("openingCash.removeTitle")}
+        description={removeTarget ? removeConfirmText(removeTarget, cashAdjustments, t, money) : ""}
+        confirmLabel={t("openingCash.remove")}
+      />
     </div>
   );
 }
@@ -667,7 +832,7 @@ function accountNameFor(entry, accounts, t) {
   return entry.paymentMethod || "—";
 }
 
-function AccountCard({ account, canReconcile, isActive, onSelect, money, t }) {
+function AccountCard({ account, canReconcile, isActive, onSelect, money, t, cashChoices = null }) {
   const Icon = ACCOUNT_ICONS[account.type] || WalletCards;
   // Comparing a computed closing balance against the one stored on the bank row
   // only reconciles on today; on any earlier day the stored figure has moved on.
@@ -724,6 +889,9 @@ function AccountCard({ account, canReconcile, isActive, onSelect, money, t }) {
         {t("dayBook.closing")}
       </p>
 
+      {cashChoices ? (
+        <CashChoicesBreakdown account={account} money={money} t={t} {...cashChoices} />
+      ) : (
       <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
         <div>
           <dt className="text-secondary-500 dark:text-secondary-400">{t("dayBook.opening")}</dt>
@@ -738,6 +906,7 @@ function AccountCard({ account, canReconcile, isActive, onSelect, money, t }) {
           <dd className="font-semibold text-rose-600 dark:text-rose-400">{money(account.out)}</dd>
         </div>
       </dl>
+      )}
 
       {hasGap ? (
         <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-amber-50 px-2.5 py-2 text-[11px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-200">

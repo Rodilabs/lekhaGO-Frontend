@@ -1464,6 +1464,28 @@ export const api = {
       {},
       listCache(["reports", "day-book", "banks"], CACHE_TTL.short, options),
     ),
+  // Per-day opening cash choices on the Day Book. Saving or removing one moves
+  // cash in hand, so every screen that shows it refetches.
+  dayBookCashAdjustments: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/day-book/cash-adjustments",
+      params,
+      listCache(["reports", "day-book", "day-book-cash-adjustments"], CACHE_TTL.short, options),
+    ),
+  previewDayBookCashAdjustment: (params = {}) =>
+    listRequest("/api/reports/day-book/cash-adjustments/preview", params),
+  createDayBookCashAdjustment: (data) =>
+    request(
+      "/api/reports/day-book/cash-adjustments",
+      { method: "POST", body: JSON.stringify(data) },
+      mutationConfig(["reports", "day-book", "day-book-cash-adjustments", "financial-statements", "dashboard"]),
+    ),
+  deleteDayBookCashAdjustment: (id) =>
+    request(
+      `/api/reports/day-book/cash-adjustments/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+      mutationConfig(["reports", "day-book", "day-book-cash-adjustments", "financial-statements", "dashboard"]),
+    ),
   stockLedgerReport: (params = {}, options = {}) =>
     listRequest(
       "/api/reports/stock-ledger",

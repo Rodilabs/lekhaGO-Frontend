@@ -160,3 +160,8 @@ export function useSnackbar() {
 
   return context;
 }
+
+/** The snackbar when one is mounted, or null; for screens also used outside the app shell. */
+export function useOptionalSnackbar() {
+  return useContext(SnackbarContext);
+}
