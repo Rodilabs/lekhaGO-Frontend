@@ -38,6 +38,7 @@ import { useDebouncedValue } from "../../hooks/useDebouncedValue";
 import { useBusinessSettings } from "../../lib/business/businessSettings.jsx";
 import PartyBillModal from "./PartyBillModal.jsx";
 import PartyServiceBillModal from "./PartyServiceBillModal.jsx";
+import PartyItemsSection from "../../components/accounts/PartyItemsSection.jsx";
 import {
   Plus,
   Bell,
@@ -1841,6 +1842,9 @@ export default function Parties() {
                   ) : null}
                 </div>
               ) : null}
+
+              {/* Items on this party's bills (Item × Party report). Folded by default. */}
+              <PartyItemsSection key={selectedPartyView.id} party={selectedPartyView} />
             </>
           ) : (
             <p className="text-sm text-secondary-500">{t("parties.noParties")}</p>
@@ -2136,6 +2140,7 @@ export default function Parties() {
       {serviceBill ? (
         <PartyServiceBillModal
           record={serviceBill}
+          showPaymentHistory
           onClose={() => setServiceBill(null)}
         />
       ) : null}

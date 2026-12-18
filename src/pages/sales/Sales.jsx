@@ -2087,6 +2087,7 @@ export default function Sales() {
           money={money}
           t={t}
           initialThermal={saleInvoice.initialThermal}
+          showPaymentHistory
           onClose={() => setSaleInvoice(null)}
           onReprinted={(updated) => {
             if (updated) setSaleInvoice((cur) => (cur ? { ...cur, sale: updated } : cur));

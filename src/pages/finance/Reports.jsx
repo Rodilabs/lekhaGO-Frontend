@@ -59,6 +59,7 @@ import {
   PartyStatementPrintSheet,
 } from "./PartyStatementViews.jsx";
 import DayBookReport from "../../components/finance/DayBookReport.jsx";
+import AccountsReportLinks from "../../components/accounts/AccountsReportLinks.jsx";
 import RestaurantReportsPanel from "../restaurant/RestaurantReportsPanel.jsx";
 import GuestRegisterPanel from "../hotel/GuestRegisterPanel.jsx";
 import OccupancyReportPanel from "../hotel/OccupancyReportPanel.jsx";
@@ -3564,6 +3565,9 @@ export default function Reports() {
           );
         })}
       </div>
+
+      {/* Accounts group: links to the accounts reports this person may open. */}
+      <AccountsReportLinks className="-mt-4" />
 
       {/* RENDER VIEW: DAY BOOK */}
       {activeTab === "day-book" && <DayBookReport />}

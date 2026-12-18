@@ -5,6 +5,7 @@ import { getCreatorDisplayName } from "@/lib/records";
 import dayjs from "@/lib/dates/datetime";
 import { formatTaxLabel, getBillTaxRate } from "@/lib/money/taxLabel";
 import { AttachmentStrip } from "./ServiceOrderAttachments.jsx";
+import BillPaymentHistoryCard from "@/components/accounts/BillPaymentHistoryCard.jsx";
 
 export default function ServiceInvoiceModal({
   bizSettings,
@@ -28,7 +29,8 @@ export default function ServiceInvoiceModal({
   setIsThermalInvoice,
   showGoldJewelleryDetails,
   t,
-  thermalInvoicePrintRef
+  thermalInvoicePrintRef,
+  showPaymentHistory = false,
 }) {
   if (!invoiceOrder) return null;
 
@@ -456,6 +458,14 @@ export default function ServiceInvoiceModal({
                 </div>
               </div>
             )}
+            {showPaymentHistory && !invoiceLoading && !isThermalInvoice && invoiceOrder.id ? (
+              <BillPaymentHistoryCard
+                className="mt-4"
+                type="service"
+                id={invoiceOrder.id}
+                refreshKey={`${invoiceOrder.updatedAt || ''}|${invoiceOrder.receivedTotal ?? ''}|${invoiceOrder.grandTotal ?? ''}`}
+              />
+            ) : null}
           </div>
         </div>
   );

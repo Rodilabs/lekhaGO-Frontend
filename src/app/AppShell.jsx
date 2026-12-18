@@ -39,6 +39,9 @@ import {
   CafeOrders,
   CashierBilling,
   Dashboard,
+  FinancialStatements,
+  ItemPartyReport,
+  PaymentRegister,
   PhoneScanner,
   HotelFrontDesk,
   HotelHousekeeping,
@@ -72,6 +75,16 @@ import {
   Tables,
   Tasks,
 } from './pages';
+
+// Accounts reports under Reports. Each page checks its own finer access
+// (purchase prices for the statements) and explains when it is missing.
+const ACCOUNTS_REPORT_PAGES = [
+  { path: 'reports/trading-account', element: <FinancialStatements statement="trading" /> },
+  { path: 'reports/profit-loss', element: <FinancialStatements statement="profit-loss" /> },
+  { path: 'reports/balance-sheet', element: <FinancialStatements statement="balance-sheet" /> },
+  { path: 'reports/item-party', element: <ItemPartyReport /> },
+  { path: 'reports/bill-payments', element: <PaymentRegister /> },
+];
 
 const STUDENT_ROUTES = [
   { path: 'students', need: 'students', Page: Students },
@@ -452,6 +465,13 @@ export default function AppShell() {
                   <Route path="ledger" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="reports"><LedgerRedirect /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="analytics" element={<Navigate to="/app/reports?tab=overview" replace />} />
                   <Route path="reports" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="reports"><Reports /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
+                  {ACCOUNTS_REPORT_PAGES.map(({ path, element }) => (
+                    <Route
+                      key={path}
+                      path={path}
+                      element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="reports">{element}</SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>}
+                    />
+                  ))}
                   <Route path="attendance" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={['staff']}><SubscriptionFeatureRoute featureKey="attendance"><Attendance /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="staff" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="staff"><Staff /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route
