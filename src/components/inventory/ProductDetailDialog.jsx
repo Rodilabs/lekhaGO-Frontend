@@ -9,6 +9,7 @@ import {
   History,
   Layers,
   Package,
+  Users,
   Pencil,
   Plus,
   RefreshCw,
@@ -18,6 +19,8 @@ import FlexibleDateInput from "../form/FlexibleDateInput.jsx";
 import ConfirmDialog from "../ui/ConfirmDialog.jsx";
 import Notice from "../ui/Notice.jsx";
 import ActionMenu from "../ui/ActionMenu.jsx";
+import ItemPartyMiniReport from "../accounts/ItemPartyMiniReport.jsx";
+import { useAccountsReportAccess } from "../../lib/accounts/access.js";
 import {
   isExpiryDateExpired,
   isExpiryDateNear,
@@ -101,6 +104,9 @@ export default function ProductDetailDialog({
   const { t } = useI18n();
   const { canViewFeature } = useAuth();
   const canViewPurchasePrice = canViewFeature("purchasePrice");
+  // "Who bought this" only shows to people who can open reports.
+  const canSeeBuyers = useAccountsReportAccess().itemParty;
+  const visibleTabs = canSeeBuyers ? [...TABS, { id: "buyers", icon: Users }] : TABS;
   const [tab, setTab] = useState(initialTab);
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -224,6 +230,7 @@ export default function ProductDetailDialog({
     overview: t("inventory.detail.overview") || "Details",
     lots: t("inventory.detail.lots") || "Stock lots",
     history: t("inventory.detail.history") || "History",
+    buyers: t("accounts.itemParty.productTabTitle"),
   };
 
   const openExchange = (batch) => {
@@ -378,7 +385,7 @@ export default function ProductDetailDialog({
           </div>
 
           <div className="flex gap-1 overflow-x-auto rounded-xl bg-secondary-100/80 p-1 dark:bg-slate-900/80">
-            {TABS.map(({ id, icon: Icon }) => (
+            {visibleTabs.map(({ id, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
@@ -730,6 +737,19 @@ export default function ProductDetailDialog({
                   </div>
                 </>
               )}
+            </div>
+          ) : null}
+
+          {tab === "buyers" && canSeeBuyers && productId ? (
+            <div className="space-y-2">
+              <p className="text-sm text-secondary-600">{t("accounts.itemParty.productTabHint")}</p>
+              <ItemPartyMiniReport
+                key={productId}
+                side="sales"
+                groupBy="party"
+                productId={productId}
+                productLabel={display.name}
+              />
             </div>
           ) : null}
 

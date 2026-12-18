@@ -7,6 +7,7 @@ import { printElement, printThermalReceipt } from "@/lib/print/print";
 import { getIrdReprintLabel } from "@/lib/compliance/ird";
 import dayjs from "@/lib/dates/datetime";
 import { formatTaxLabel, getBillTaxRate } from "@/lib/money/taxLabel";
+import BillPaymentHistoryCard from "@/components/accounts/BillPaymentHistoryCard.jsx";
 
 export default function SaleInvoiceModal({
   sale,
@@ -16,6 +17,7 @@ export default function SaleInvoiceModal({
   t,
   money,
   initialThermal = false,
+  showPaymentHistory = false,
 }) {
   const [isThermal, setIsThermal] = useState(initialThermal);
   const printRef = useRef(null);
@@ -242,6 +244,14 @@ export default function SaleInvoiceModal({
             </div>
           </div>
         )}
+        {showPaymentHistory && !isThermal && sale.id ? (
+          <BillPaymentHistoryCard
+            className="mt-4"
+            type="sale"
+            id={sale.id}
+            refreshKey={`${sale.updatedAt || ''}|${sale.amountReceived ?? ''}|${sale.grandTotal ?? ''}`}
+          />
+        ) : null}
       </div>
     </div>
   );

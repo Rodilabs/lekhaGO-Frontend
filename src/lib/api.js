@@ -1471,6 +1471,63 @@ export const api = {
       listCache(["reports", "stock-ledger"], CACHE_TTL.short, options),
     ),
 
+  // Accounts reports. All read-only GETs; any bill, payment or stock change
+  // already drops the "reports" tag, so these refetch after edits.
+  financialStatements: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/financial-statements",
+      params,
+      listCache(["reports", "financial-statements"], CACHE_TTL.short, options),
+    ),
+  tradingAccountReport: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/trading-account",
+      params,
+      listCache(["reports", "financial-statements"], CACHE_TTL.short, options),
+    ),
+  profitLossAccountReport: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/profit-loss-account",
+      params,
+      listCache(["reports", "financial-statements"], CACHE_TTL.short, options),
+    ),
+  balanceSheetReport: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/balance-sheet",
+      params,
+      listCache(["reports", "financial-statements"], CACHE_TTL.short, options),
+    ),
+  stockValuationReport: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/stock-valuation",
+      params,
+      listCache(["reports", "stock-valuation", "products"], CACHE_TTL.short, options),
+    ),
+  itemPartyReport: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/item-party",
+      params,
+      listCache(["reports", "item-party"], CACHE_TTL.short, options),
+    ),
+  itemPartyLines: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/item-party/lines",
+      params,
+      listCache(["reports", "item-party"], CACHE_TTL.short, options),
+    ),
+  billPaymentHistory: (type, id, options = {}) =>
+    request(
+      `/api/reports/bill-payments/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+      {},
+      listCache(["reports", "bill-payments", `bill-payments:${type}:${id}`], CACHE_TTL.short, options),
+    ),
+  billPaymentRegister: (params = {}, options = {}) =>
+    listRequest(
+      "/api/reports/bill-payments",
+      params,
+      listCache(["reports", "bill-payments"], CACHE_TTL.short, options),
+    ),
+
   listParties: (params = {}, options = {}) =>
     collectionRequest(
       "/api/parties",

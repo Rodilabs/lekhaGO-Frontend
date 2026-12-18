@@ -17,7 +17,7 @@ import {
 import ServiceInvoiceModal from "../services/ServiceInvoiceModal.jsx";
 import { ServiceAttachmentLightbox } from "../services/ServiceOrderAttachments.jsx";
 
-export default function PartyServiceBillModal({ record, onClose, onRefreshed }) {
+export default function PartyServiceBillModal({ record, onClose, onRefreshed, showPaymentHistory = false }) {
   const { t } = useI18n();
   const { settings: bizSettings, businessProfile } = useBusinessSettings();
 
@@ -130,6 +130,7 @@ export default function PartyServiceBillModal({ record, onClose, onRefreshed }) 
   return (
     <>
       <ServiceInvoiceModal
+        showPaymentHistory={showPaymentHistory}
         bizSettings={bizSettings}
         handlePrint={handlePrint}
         handlePrintThermal={handlePrintThermal}

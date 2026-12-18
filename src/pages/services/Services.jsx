@@ -1832,6 +1832,7 @@ export default function Services() {
       />
 
       <ServiceInvoiceModal
+        showPaymentHistory
         t={t}
         money={money}
         invoiceOrder={invoiceOrder}

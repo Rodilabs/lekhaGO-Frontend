@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { studentsEn } from './students/strings.js';
 import { onlineOrdersEn, onlineOrdersNe } from './onlineStore/strings.js';
+import { accountsEn, accountsNe } from './accounts/strings.js';
 
 const dictionaries = {
   en: {
@@ -3045,6 +3046,7 @@ const dictionaries = {
     },
     students: studentsEn,
     onlineOrders: onlineOrdersEn,
+    accounts: accountsEn,
   },
   ne: {
     locale: 'नेपाली',
@@ -6031,6 +6033,7 @@ const dictionaries = {
       retryLoadMore: 'फेरि लोड गर्नुहोस्',
     },
     onlineOrders: onlineOrdersNe,
+    accounts: accountsNe,
   },
 };
 

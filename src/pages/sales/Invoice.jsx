@@ -13,6 +13,8 @@ import dayjs, { formatMaybeDate } from '../../lib/dates/datetime';
 import ThermalReceipt from '../../components/print/ThermalReceipt';
 import DateDisplay from '../../components/form/DateDisplay.jsx';
 import { formatTaxLabel, getBillTaxRate } from '../../lib/money/taxLabel';
+import BillPaymentHistoryCard from '../../components/accounts/BillPaymentHistoryCard.jsx';
+import { getBillTypeOfPurchase } from '../../lib/accounts/bills.js';
 
 function fmt(dateStr) {
   return formatMaybeDate(dateStr, 'MMMM D, YYYY');
@@ -489,6 +491,14 @@ const partyName = isSale
           </div>
         )}
         </>
+      ) : null}
+      {/* Payment history: the bill, its advance and every installment. Never printed. */}
+      {record?.id && !isThermalView && !isPrintBillView ? (
+        <BillPaymentHistoryCard
+          type={isSale ? 'sale' : getBillTypeOfPurchase(record)}
+          id={record.id}
+          refreshKey={`${record.updatedAt || ''}|${record.amountReceived ?? ''}|${record.grandTotal ?? ''}`}
+        />
       ) : null}
     </div>
   );

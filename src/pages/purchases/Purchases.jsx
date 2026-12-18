@@ -35,6 +35,7 @@ import { useAuth } from "../../lib/auth";
 import { Dialog } from "../../components/ui/Dialog.tsx";
 import Pagination from "../../components/ui/Pagination";
 import ConfirmDialog from "../../components/ui/ConfirmDialog.jsx";
+import BillPaymentHistoryCard from "../../components/accounts/BillPaymentHistoryCard.jsx";
 import ActionMenu from "../../components/ui/ActionMenu.jsx";
 import { useI18n } from "../../lib/i18n.jsx";
 import AsyncSearchableSelect from "../../components/form/AsyncSearchableSelect.jsx";
@@ -2942,6 +2943,14 @@ setInvoiceOrder(purchase);
                 </div>
               </div>
             )}
+            {invoiceOrder?.id && !invoiceLoading && !isThermalInvoice ? (
+              <BillPaymentHistoryCard
+                className="mt-4"
+                type={getPurchaseEntryType(invoiceOrder)}
+                id={invoiceOrder.id}
+                refreshKey={`${invoiceOrder.updatedAt || ''}|${invoiceOrder.amountReceived ?? ''}|${invoiceOrder.grandTotal ?? ''}`}
+              />
+            ) : null}
           </div>
         </div>
       )}
