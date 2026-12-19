@@ -120,7 +120,7 @@ export default function OpeningCashDialog({ isOpen, onClose, defaultDate, money,
       isOpen={isOpen}
       onClose={saving ? () => {} : onClose}
       title={t('openingCash.dialogTitle')}
-      size="md"
+      size="xl"
       closeOnOverlayClick={!saving}
       showCloseButton={!saving}
       footer={(
