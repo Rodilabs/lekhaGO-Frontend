@@ -42,6 +42,7 @@ import {
 } from '@/lib/print/barcodeLabels';
 import {
   LABEL_GAPS_MM,
+  LANGUAGE_TRY_ORDER,
   PRINTER_LANGUAGES,
   PRINT_DARKNESS,
   buildPrinterJobPieces,
@@ -328,6 +329,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
 
   const handleConnect = async (type) => {
     setActionError('');
+    setFinder(null);
     setSentMessage('');
     setPrinterBusy(type);
     try {
@@ -356,7 +358,48 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
     }
   };
 
+  // Finds the language of a printer the app does not recognise: prints one
+  // small test label per language and asks whether it came out.
+  const [finder, setFinder] = useState(null);
+  const sendTestLabel = async (index) => {
+    const language = LANGUAGE_TRY_ORDER[index];
+    setActionError('');
+    setSentMessage('');
+    setFinder({ index, sending: true });
+    setPrinterBusy('test');
+    try {
+      const entry = {
+        name: t('barcode.labels.printer.finder.labelName', { step: index + 1 }),
+        code: `TEST${index + 1}`,
+        price: t(`barcode.labels.printer.languages.${language}`).split(' (')[0],
+        count: 1,
+      };
+      const pieces = buildPrinterJobPieces(renderLabels([entry], settings), { ...printerOptions, language }, {
+        headDots: headDotsForPrinter(sharedPrinter?.info),
+      });
+      await sendToLabelPrinter(sharedPrinter, pieces, { prepare: language === 'lpapi' });
+      setFinder({ index, sending: false });
+    } catch (error) {
+      setFinder(null);
+      setActionError(printerErrorText(error));
+    } finally {
+      setPrinterBusy('');
+    }
+  };
+  const handleFinderNext = () => {
+    const next = (finder?.index ?? -1) + 1;
+    if (next >= LANGUAGE_TRY_ORDER.length) setFinder({ none: true });
+    else sendTestLabel(next);
+  };
+  const handleFinderFound = () => {
+    const language = LANGUAGE_TRY_ORDER[finder.index];
+    updatePrinterOptions({ language });
+    setFinder(null);
+    setSentMessage(t('barcode.labels.printer.finder.found', { language: t(`barcode.labels.printer.languages.${language}`) }));
+  };
+
   const handleDisconnect = async () => {
+    setFinder(null);
     setSentMessage('');
     const connection = sharedPrinter;
     setActivePrinter(null);
@@ -662,6 +705,66 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                   </button>
                 </div>
                 <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.connectedHint')}</p>
+                {isRoll ? (
+                  <div className="mt-2">
+                    {!finder ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn-ghost h-8 px-2 text-xs"
+                          onClick={() => sendTestLabel(0)}
+                          disabled={Boolean(printerBusy)}
+                        >
+                          {t('barcode.labels.printer.finder.start')}
+                        </button>
+                        <p className="mt-1 text-xs text-secondary-500">{t('barcode.labels.printer.finder.hint')}</p>
+                      </>
+                    ) : finder.none ? (
+                      <div className="rounded-xl bg-mist/70 p-2.5 text-xs dark:bg-slate-900/50">
+                        <p className="text-secondary-700 dark:text-slate-200">{t('barcode.labels.printer.finder.none')}</p>
+                        <button type="button" className="btn-ghost mt-1 h-8 px-2 text-xs" onClick={() => setFinder(null)}>
+                          {t('barcode.labels.printer.finder.stop')}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-mist/70 p-2.5 text-xs dark:bg-slate-900/50">
+                        {finder.sending ? (
+                          <p className="flex items-center gap-1.5 text-secondary-700 dark:text-slate-200">
+                            <Loader2 size={14} className="animate-spin" />
+                            {t('barcode.labels.printer.finder.sending', {
+                              language: t(`barcode.labels.printer.languages.${LANGUAGE_TRY_ORDER[finder.index]}`),
+                              step: finder.index + 1,
+                              total: LANGUAGE_TRY_ORDER.length,
+                            })}
+                          </p>
+                        ) : (
+                          <>
+                            <p className="font-semibold text-ink dark:text-slate-100">
+                              {t('barcode.labels.printer.finder.asking', {
+                                language: t(`barcode.labels.printer.languages.${LANGUAGE_TRY_ORDER[finder.index]}`),
+                                step: finder.index + 1,
+                                total: LANGUAGE_TRY_ORDER.length,
+                              })}
+                            </p>
+                            <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.finder.note')}</p>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                              <button type="button" className="btn-primary h-8 gap-1.5 px-3 text-xs" onClick={handleFinderFound}>
+                                <CheckCircle2 size={14} />
+                                {t('barcode.labels.printer.finder.yes')}
+                              </button>
+                              <button type="button" className="btn-secondary h-8 px-3 text-xs" onClick={handleFinderNext}>
+                                {t('barcode.labels.printer.finder.no')}
+                              </button>
+                              <button type="button" className="btn-ghost h-8 px-2 text-xs" onClick={() => setFinder(null)}>
+                                {t('barcode.labels.printer.finder.stop')}
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
                 {printer.check ? (
                   <div className="mt-2">
                     <button
