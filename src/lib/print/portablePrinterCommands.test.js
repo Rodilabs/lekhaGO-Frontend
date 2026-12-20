@@ -9,7 +9,7 @@ import {
   languageForPrinter,
   normalizePrinterOptions,
 } from './labelPrinterCommands';
-import { DELI_FRAME_HELLO, crc32, deliFrame, portablePrinterByName, zlibStored } from './portablePrinterCommands';
+import { DELI_FRAME_HELLO, crc32, deliFrame, portablePrinterByName, zlibSmallWindow } from './portablePrinterCommands';
 
 const join = (pieces) => {
   const out = new Uint8Array(pieces.reduce((sum, piece) => sum + piece.bytes.length, 0));
@@ -91,10 +91,52 @@ describe('Marklife YXQ language', () => {
     expect(hex(pieces.at(-1).bytes)).toBe('10 ff f1 45');
   });
 
-  it('makes zlib data any inflater can read', () => {
-    const data = new Uint8Array(70000).map((_, i) => i % 251);
-    expect(Buffer.compare(inflateSync(zlibStored(data)), Buffer.from(data))).toBe(0);
-    expect(inflateSync(zlibStored(new Uint8Array(0))).length).toBe(0);
+  it('compresses with a 1 KB window that inflates back exactly', () => {
+    const label = new Uint8Array(48 * 240);
+    for (let y = 40; y < 200; y += 1) for (let x = 4; x < 44; x += 1) label[y * 48 + x] = (x * 7 + (y >> 3)) % 3 ? 0xff : 0x0f;
+    const packed = zlibSmallWindow(label);
+    expect([packed[0], packed[1]]).toEqual([0x28, 0x91]);
+    // windowBits 10 rejects any back-reference further than 1 KB.
+    expect(Buffer.compare(inflateSync(packed, { windowBits: 10 }), Buffer.from(label))).toBe(0);
+    expect(packed.length).toBeLessThan(label.length / 4);
+    const noisy = new Uint8Array(5000).map((_, i) => (i * 2654435761) >>> 24);
+    expect(Buffer.compare(inflateSync(zlibSmallWindow(noisy), { windowBits: 10 }), Buffer.from(noisy))).toBe(0);
+    expect(inflateSync(zlibSmallWindow(new Uint8Array(0))).length).toBe(0);
+  });
+});
+
+describe('other Marklife variants', () => {
+  const first = (language, options = {}) => buildPiecesFromDots([{ dots, count: 1 }], size({ language, ...options }));
+
+  it('positioned printers start, seek the gap, print, and stop with 1F C0', () => {
+    const pieces = first('yxq3');
+    expect(hex(pieces[0].bytes)).toBe('1f 80 02 20 1f 70 02 0a 00 00 00 00 00 00 1f c0 01 00');
+    expect(hex(pieces[1].bytes.slice(0, 5))).toBe('1f 11 51 1f 10');
+    expect(hex(pieces[1].bytes.slice(-4))).toBe('1f 12 20 00');
+    expect(hex(pieces.at(-1).bytes)).toBe('1f c0 01 01 1f 11 50');
+  });
+
+  it('D210-style printers set paper, retract and stop with 10 FF FE 45', () => {
+    const pieces = first('yxq5');
+    expect(hex(pieces[0].bytes)).toBe('1f 80 01 30 1f 11 51 00 00 10 ff 10 00 02 1f 70 01 0d 10 ff f1 03');
+    expect(hex(pieces.at(-1).bytes)).toBe('1f 11 50 10 ff fe 45');
+  });
+
+  it('tape printers send plain GS v 0 rows', () => {
+    const pieces = first('l11', { gapMm: 0 });
+    expect(hex(pieces[0].bytes.slice(0, 4))).toBe('1f 70 02 02');
+    expect(hex(pieces[0].bytes.slice(-4))).toBe('10 ff f1 02');
+    expect(hex(pieces[1].bytes.slice(0, 4))).toBe('1d 76 30 00');
+    expect(hex(pieces[1].bytes.slice(-3))).toBe('1b 4a 64');
+  });
+});
+
+describe('Phomemo-style language', () => {
+  it('sets speed, density and paper, prints GS v 0 and ends the job', () => {
+    const pieces = buildPiecesFromDots([{ dots, count: 1 }], size({ language: 'phomemo' }));
+    expect(hex(pieces[0].bytes)).toBe('1b 4e 0d 05 1b 4e 04 0a 1f 11 0a');
+    expect(hex(pieces[1].bytes.slice(0, 8))).toBe('1d 76 30 00 02 00 02 00');
+    expect(hex(pieces.at(-1).bytes)).toBe('1f f0 05 00 1f f0 03 00');
   });
 });
 
