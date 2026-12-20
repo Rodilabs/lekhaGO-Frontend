@@ -29,6 +29,28 @@ const BLUETOOTH_SERVICES = [
   '0000fee7-0000-1000-8000-00805f9b34fb',
   '0000ae30-0000-1000-8000-00805f9b34fb',
   '0000ae3a-0000-1000-8000-00805f9b34fb',
+  // More services pocket label printers use (Deli, Marklife, Phomemo-style,
+  // Nordic UART). The browser hides any service not named here.
+  '0000fff0-0000-1000-8000-00805f9b34fb',
+  '0000ffe5-0000-1000-8000-00805f9b34fb',
+  '0000ff80-0000-1000-8000-00805f9b34fb',
+  '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+];
+
+// The characteristic each known service takes print data on. Some printers
+// also have other writable characteristics (settings, flow control) that
+// swallow print data without printing, so these are tried first.
+const BLUETOOTH_PRINT_CHARACTERISTICS = [
+  '0000ff02-0000-1000-8000-00805f9b34fb',
+  '49535343-8841-43f4-a8d4-ecbe34729bb3',
+  '00002af1-0000-1000-8000-00805f9b34fb',
+  'bef8d6c9-9c21-4c9e-b632-bd58c1009f9f',
+  '0000ffe1-0000-1000-8000-00805f9b34fb',
+  '0000fff2-0000-1000-8000-00805f9b34fb',
+  '0000ae01-0000-1000-8000-00805f9b34fb',
+  '0000ae3b-0000-1000-8000-00805f9b34fb',
+  '0000ffe9-0000-1000-8000-00805f9b34fb',
+  '6e400002-b5a3-f393-e0a9-e50e24dcca9e',
 ];
 
 const USB_PRINTER_CLASS = 7;
@@ -227,6 +249,16 @@ function detongTalker(device, outEndpoint, inEndpoint) {
 
 async function findBluetoothWriter(server) {
   const services = await server.getPrimaryServices().catch(() => []);
+  const all = [];
+  for (const service of services) {
+    all.push(...(await service.getCharacteristics().catch(() => [])));
+  }
+  const canWrite = (characteristic) => characteristic.properties.writeWithoutResponse || characteristic.properties.write;
+  for (const uuid of BLUETOOTH_PRINT_CHARACTERISTICS) {
+    const known = all.find((characteristic) => characteristic.uuid === uuid && canWrite(characteristic));
+    if (known) return known;
+  }
+  // Unknown printer: the first writable characteristic, as before.
   for (const service of services) {
     const characteristics = await service.getCharacteristics().catch(() => []);
     const writable = characteristics.find(
@@ -237,25 +269,48 @@ async function findBluetoothWriter(server) {
   return null;
 }
 
+async function listenToBluetoothReplies(service) {
+  if (!service?.getCharacteristics) return;
+  const characteristics = await service.getCharacteristics().catch(() => []);
+  let started = false;
+  for (const characteristic of characteristics) {
+    if (!characteristic.properties.notify && !characteristic.properties.indicate) continue;
+    try {
+      await characteristic.startNotifications();
+      started = true;
+    } catch {
+      // Replies are a nice-to-have.
+    }
+  }
+  // These printers need a moment after replies are switched on.
+  if (started) await wait(300);
+}
+
 async function openBluetooth(device) {
   const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
   const characteristic = await findBluetoothWriter(server);
   if (!characteristic) throw printerError('noPrintPath');
   const withResponse = Boolean(characteristic.properties.write);
+  // Pocket printers (Deli, Marklife) only start taking data once their replies
+  // are switched on. Printers without replies are not affected.
+  await listenToBluetoothReplies(characteristic.service);
   return {
     type: 'bluetooth',
     name: device.name || 'Bluetooth printer',
-    async write(bytes) {
+    // `packetBytes` / `packetPauseMs` let a print job ask for smaller, slower packets.
+    async write(bytes, { packetBytes = 0, packetPauseMs = 0 } = {}) {
       // Small pieces: cheap printers have tiny buffers and lose data if rushed.
-      const chunk = withResponse ? 180 : 100;
+      const normal = withResponse ? 180 : 100;
+      const chunk = packetBytes > 0 ? Math.min(packetBytes, normal) : normal;
       for (let offset = 0; offset < bytes.length; offset += chunk) {
         const piece = bytes.slice(offset, offset + chunk);
         if (!device.gatt.connected) throw printerError('disconnected');
         if (withResponse && characteristic.writeValueWithResponse) await characteristic.writeValueWithResponse(piece);
         else if (characteristic.writeValueWithoutResponse) {
           await characteristic.writeValueWithoutResponse(piece);
-          await wait(12);
+          await wait(Math.max(12, packetPauseMs));
         } else await characteristic.writeValue(piece);
+        if (withResponse && packetPauseMs) await wait(packetPauseMs);
       }
     },
     async close() {
@@ -386,8 +441,9 @@ export async function sendToLabelPrinter(connection, job, { onProgress, prepare 
   try {
     if (prepare && connection.prepare) await connection.prepare();
     for (let index = 0; index < pieces.length; index += 1) {
-      const { bytes, pauseMs } = pieces[index];
-      await connection.write(bytes);
+      const { bytes, pauseMs, packetBytes, packetPauseMs } = pieces[index];
+      if (packetBytes || packetPauseMs) await connection.write(bytes, { packetBytes, packetPauseMs });
+      else await connection.write(bytes);
       onProgress?.(index + 1, pieces.length);
       if (pauseMs > 0 && index < pieces.length - 1) await wait(pauseMs);
     }
