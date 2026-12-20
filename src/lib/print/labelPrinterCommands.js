@@ -7,8 +7,22 @@
 // printers that copy it. ESC/POS covers receipt-style printers in label mode.
 // Every label is sent as one black-and-white picture, so the printer needs no
 // fonts or barcode support of its own, and what prints matches the preview.
+// Pocket Bluetooth printers (Deli, Marklife, CPCL mobiles) are in
+// portablePrinterCommands.js.
 
-export const PRINTER_LANGUAGES = ['tspl', 'zpl', 'escpos', 'lpapi'];
+import {
+  PORTABLE_HEAD_DOTS,
+  PORTABLE_LANGUAGES,
+  POCKET_ONLY_LANGUAGES,
+  buildPortablePieces,
+  portablePrinterByName,
+} from './portablePrinterCommands.js';
+
+export const PRINTER_LANGUAGES = ['tspl', 'zpl', 'escpos', 'lpapi', ...PORTABLE_LANGUAGES];
+
+// Order the test label tries them in: pocket-printer languages first, as those
+// are the printers that most often arrive without a working setup.
+export const LANGUAGE_TRY_ORDER = ['deli', 'yxq', 'escpos', 'cpcl', 'tspl', 'deliframe', 'zpl', 'lpapi'];
 export const LABEL_GAPS_MM = [0, 2, 3];
 export const PRINT_DARKNESS = { light: 6, normal: 10, dark: 14 };
 
@@ -381,17 +395,26 @@ export function isDetongPrinter(info) {
   return info?.type === 'usb' && LPAPI_USB_VENDORS.has(Number(info.vendorId));
 }
 
+function pocketPrinter(info) {
+  return info?.type === 'bluetooth' ? portablePrinterByName(info.name) : null;
+}
+
 /** The printer language to use for a connected printer, or null if unknown. */
 export function languageForPrinter(info) {
-  return isDetongPrinter(info) ? 'lpapi' : null;
+  if (isDetongPrinter(info)) return 'lpapi';
+  return pocketPrinter(info)?.language || null;
 }
 
 /** How many dots wide the printer's head is, when we know or can safely assume it. */
 export function headDotsForPrinter(info) {
   const reported = Number(info?.headDots);
   if (reported > 0) return reported;
-  return isDetongPrinter(info) ? DETONG_HEAD_DOTS : 0;
+  if (isDetongPrinter(info)) return DETONG_HEAD_DOTS;
+  return pocketPrinter(info)?.headDots || 0;
 }
+
+// 2-inch pocket printers have 384-dot (48 mm) heads; a wider picture prints blank.
+const POCKET_HEAD_DOTS = 384;
 
 function itemsFrom(rendered) {
   const scale = rendered.pixelScale || 1;
@@ -426,6 +449,16 @@ export function buildPrinterJob(rendered, printerOptions = {}) {
 export function buildPiecesFromDots(items, { widthMm, heightMm, options: rawOptions = {}, headDots = 0 }) {
   const options = normalizePrinterOptions(rawOptions);
   const context = { widthMm, heightMm, options };
+  if (PORTABLE_LANGUAGES.includes(options.language)) {
+    const head = headDots || PORTABLE_HEAD_DOTS[options.language] || 0;
+    const fitted = items.map((item) => {
+      if (head) return { ...item, dots: fitDotsToHead(item.dots, head) };
+      // Head not known: only a label wider than a 2-inch head is trimmed to it.
+      const tooWide = POCKET_ONLY_LANGUAGES.includes(options.language) && item.dots.width > POCKET_HEAD_DOTS;
+      return tooWide ? { ...item, dots: fitDotsToHead(item.dots, POCKET_HEAD_DOTS) } : item;
+    });
+    return buildPortablePieces(options.language, fitted, context);
+  }
   // Raster languages send whole head-wide rows; TSPL and ZPL place the picture themselves.
   const raster = options.language === 'lpapi' || options.language === 'escpos';
   // LPAPI is only spoken by DeTong printers, whose heads are 384 dots unless they told us otherwise.
