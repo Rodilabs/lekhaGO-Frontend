@@ -35,6 +35,16 @@ const BLUETOOTH_SERVICES = [
   '0000ffe5-0000-1000-8000-00805f9b34fb',
   '0000ff80-0000-1000-8000-00805f9b34fb',
   '6e400001-b5a3-f393-e0a9-e50e24dcca9e',
+  '0000ffb0-0000-1000-8000-00805f9b34fb',
+  '0000fef0-0000-1000-8000-00805f9b34fb',
+  '0000fe95-0000-1000-8000-00805f9b34fb',
+  '0000ff10-0000-1000-8000-00805f9b34fb',
+  '0000abf0-0000-1000-8000-00805f9b34fb',
+  '0000fd00-0000-1000-8000-00805f9b34fb',
+  '0000ffd0-0000-1000-8000-00805f9b34fb',
+  '0000ae00-0000-1000-8000-00805f9b34fb',
+  // Device Information: the model name and firmware, for the printer details.
+  '0000180a-0000-1000-8000-00805f9b34fb',
 ];
 
 // The characteristic each known service takes print data on. Some printers
@@ -247,35 +257,82 @@ function detongTalker(device, outEndpoint, inEndpoint) {
 
 // ---------- Bluetooth ----------
 
-async function findBluetoothWriter(server) {
+const FLOW_CONTROL_CHARACTERISTIC = '0000ff03-0000-1000-8000-00805f9b34fb';
+
+const canWrite = (characteristic) => characteristic.properties.writeWithoutResponse || characteristic.properties.write;
+
+/** Every service and characteristic the browser lets us see on this printer. */
+async function readBluetoothMap(server) {
   const services = await server.getPrimaryServices().catch(() => []);
-  const all = [];
+  const map = [];
   for (const service of services) {
-    all.push(...(await service.getCharacteristics().catch(() => [])));
+    const characteristics = await service.getCharacteristics().catch(() => []);
+    map.push({ service, characteristics });
   }
-  const canWrite = (characteristic) => characteristic.properties.writeWithoutResponse || characteristic.properties.write;
+  return map;
+}
+
+function pickBluetoothWriter(map) {
+  const all = map.flatMap((entry) => entry.characteristics);
   for (const uuid of BLUETOOTH_PRINT_CHARACTERISTICS) {
     const known = all.find((characteristic) => characteristic.uuid === uuid && canWrite(characteristic));
     if (known) return known;
   }
   // Unknown printer: the first writable characteristic, as before.
-  for (const service of services) {
-    const characteristics = await service.getCharacteristics().catch(() => []);
-    const writable = characteristics.find(
-      (characteristic) => characteristic.properties.writeWithoutResponse || characteristic.properties.write,
-    );
-    if (writable) return writable;
-  }
-  return null;
+  return all.find(canWrite) || null;
 }
 
-async function listenToBluetoothReplies(service) {
-  if (!service?.getCharacteristics) return;
-  const characteristics = await service.getCharacteristics().catch(() => []);
+const toHex = (bytes) => [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join(' ');
+const shortUuid = (uuid) => (/^0000[0-9a-f]{4}-0000-1000-8000-00805f9b34fb$/.test(uuid) ? uuid.slice(4, 8) : uuid);
+
+function characteristicFlags(characteristic) {
+  const p = characteristic.properties;
+  return [
+    p.read && 'read',
+    p.write && 'write',
+    p.writeWithoutResponse && 'writeNoReply',
+    p.notify && 'notify',
+    p.indicate && 'indicate',
+  ].filter(Boolean);
+}
+
+// Model, maker and firmware, when the printer shares them (Device Information).
+const DEVICE_INFO_FIELDS = {
+  '00002a29-0000-1000-8000-00805f9b34fb': 'maker',
+  '00002a24-0000-1000-8000-00805f9b34fb': 'model',
+  '00002a26-0000-1000-8000-00805f9b34fb': 'firmware',
+  '00002a28-0000-1000-8000-00805f9b34fb': 'software',
+};
+
+async function readDeviceInfo(map) {
+  const info = {};
+  for (const characteristic of map.flatMap((entry) => entry.characteristics)) {
+    const field = DEVICE_INFO_FIELDS[characteristic.uuid];
+    if (!field || !characteristic.properties.read) continue;
+    try {
+      const value = await characteristic.readValue();
+      info[field] = new TextDecoder().decode(value.buffer).replace(/[^\x20-\x7e]/g, '').trim();
+    } catch {
+      // Optional.
+    }
+  }
+  return info;
+}
+
+/**
+ * Switches on every reply channel. Pocket printers (Deli, Marklife) only take
+ * data once replies are on; others are not affected. Each reply is kept, so
+ * the printer details can show what the printer said.
+ */
+async function listenToBluetoothReplies(map, onReply) {
   let started = false;
-  for (const characteristic of characteristics) {
+  for (const characteristic of map.flatMap((entry) => entry.characteristics)) {
     if (!characteristic.properties.notify && !characteristic.properties.indicate) continue;
     try {
+      characteristic.addEventListener('characteristicvaluechanged', (event) => {
+        const value = event.target.value;
+        onReply(characteristic.uuid, new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+      });
       await characteristic.startNotifications();
       started = true;
     } catch {
@@ -283,28 +340,63 @@ async function listenToBluetoothReplies(service) {
     }
   }
   // These printers need a moment after replies are switched on.
-  if (started) await wait(300);
+  if (started) await wait(500);
 }
 
 async function openBluetooth(device) {
   const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
-  const characteristic = await findBluetoothWriter(server);
-  if (!characteristic) throw printerError('noPrintPath');
-  const withResponse = Boolean(characteristic.properties.write);
-  // Pocket printers (Deli, Marklife) only start taking data once their replies
-  // are switched on. Printers without replies are not affected.
-  await listenToBluetoothReplies(characteristic.service);
+  const map = await readBluetoothMap(server);
+  let characteristic = pickBluetoothWriter(map);
+  if (!characteristic) {
+    const error = printerError('noPrintPath');
+    error.details = { name: device.name || '', services: describeMap(map) };
+    throw error;
+  }
+  const replies = [];
+  const listeners = new Set();
+  // Marklife/Deli flow control on ff03: "01 n" lets n more packets through,
+  // "02 lo hi" gives the packet size. Only used once the printer has sent one.
+  const flow = { active: false, credits: 0, maxPayload: 0, waiters: [] };
+  const wakeFlow = () => {
+    flow.waiters.splice(0).forEach((resolve) => resolve());
+  };
+  await listenToBluetoothReplies(map, (uuid, bytes) => {
+    if (uuid === FLOW_CONTROL_CHARACTERISTIC && bytes.length >= 2) {
+      if (bytes[0] === 0x01) {
+        flow.active = true;
+        flow.credits = Math.min(flow.credits + bytes[1], 16);
+        wakeFlow();
+      } else if (bytes[0] === 0x02 && bytes.length >= 3) {
+        const mtu = bytes[1] | (bytes[2] << 8);
+        if (mtu > 23) flow.maxPayload = mtu - 3;
+      }
+    }
+    replies.push({ at: Date.now(), channel: shortUuid(uuid), hex: toHex(bytes.slice(0, 64)) });
+    if (replies.length > 60) replies.shift();
+    listeners.forEach((listener) => listener());
+  });
+  const deviceInfo = await readDeviceInfo(map);
+  const writable = map.flatMap((entry) => entry.characteristics).filter(canWrite);
   return {
     type: 'bluetooth',
     name: device.name || 'Bluetooth printer',
     // `packetBytes` / `packetPauseMs` let a print job ask for smaller, slower packets.
     async write(bytes, { packetBytes = 0, packetPauseMs = 0 } = {}) {
+      const withResponse = Boolean(characteristic.properties.write);
       // Small pieces: cheap printers have tiny buffers and lose data if rushed.
       const normal = withResponse ? 180 : 100;
-      const chunk = packetBytes > 0 ? Math.min(packetBytes, normal) : normal;
+      let chunk = packetBytes > 0 ? Math.min(packetBytes, normal) : normal;
+      if (flow.maxPayload) chunk = Math.min(chunk, flow.maxPayload);
       for (let offset = 0; offset < bytes.length; offset += chunk) {
         const piece = bytes.slice(offset, offset + chunk);
         if (!device.gatt.connected) throw printerError('disconnected');
+        if (flow.active) {
+          // Wait for the printer to make room; after a second, send anyway, as its own app does.
+          if (flow.credits <= 0) {
+            await Promise.race([new Promise((resolve) => flow.waiters.push(resolve)), wait(1000)]);
+          }
+          flow.credits = Math.max(0, flow.credits - 1);
+        }
         if (withResponse && characteristic.writeValueWithResponse) await characteristic.writeValueWithResponse(piece);
         else if (characteristic.writeValueWithoutResponse) {
           await characteristic.writeValueWithoutResponse(piece);
@@ -312,6 +404,27 @@ async function openBluetooth(device) {
         } else await characteristic.writeValue(piece);
         if (withResponse && packetPauseMs) await wait(packetPauseMs);
       }
+    },
+    /** What the printer is and what it said, for the printer details panel. */
+    details() {
+      return {
+        name: device.name || '',
+        ...deviceInfo,
+        writeChannel: characteristic.uuid,
+        writeChannels: writable.map((item) => ({ uuid: item.uuid, label: shortUuid(item.uuid), flags: characteristicFlags(item) })),
+        services: describeMap(map),
+        replies: [...replies],
+        flowControl: flow.active ? { credits: flow.credits, maxPayload: flow.maxPayload } : null,
+      };
+    },
+    /** Sends print data on another writable channel, for printers with more than one. */
+    useWriteChannel(uuid) {
+      const next = writable.find((item) => item.uuid === uuid);
+      if (next) characteristic = next;
+    },
+    onReply(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     async close() {
       try {
@@ -322,6 +435,13 @@ async function openBluetooth(device) {
     },
     info: { type: 'bluetooth', name: device.name || 'Bluetooth printer', id: device.id },
   };
+}
+
+function describeMap(map) {
+  return map.map(({ service, characteristics }) => ({
+    uuid: shortUuid(service.uuid),
+    characteristics: characteristics.map((item) => ({ uuid: shortUuid(item.uuid), flags: characteristicFlags(item) })),
+  }));
 }
 
 // ---------- Serial ----------
