@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bluetooth,
@@ -158,6 +158,102 @@ function LabelPreview({ product, settings, money, t }) {
  * stock, or a set number. Prints on a label printer roll or an A4 sheet; the
  * print window can also save the labels as a PDF.
  */
+// What a Bluetooth printer is and what it said back, so a printer that
+// prints nothing can be identified. Copy sends it all as text.
+function PrinterDetails({ printer, failedDetails, t }) {
+  const [, setTick] = useState(0);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => (printer?.onReply ? printer.onReply(() => setTick((value) => value + 1)) : undefined), [printer]);
+  const details = printer?.details ? printer.details() : failedDetails;
+  if (!details) return null;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(details, null, 2));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard blocked: the text is on screen to copy by hand.
+    }
+  };
+  const facts = [
+    ['name', details.name],
+    ['model', details.model],
+    ['maker', details.maker],
+    ['firmware', details.firmware || details.software],
+  ].filter(([, value]) => value);
+  return (
+    <details className="mt-2 text-xs" open={Boolean(failedDetails)}>
+      <summary className="cursor-pointer font-semibold text-secondary-600 dark:text-slate-300">
+        {t('barcode.labels.printer.details.title')}
+      </summary>
+      <div className="mt-2 space-y-2 rounded-xl bg-mist/70 p-2.5 dark:bg-slate-900/50">
+        <p className="text-secondary-500">{t('barcode.labels.printer.details.hint')}</p>
+        {facts.length ? (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            {facts.map(([key, value]) => (
+              <Fragment key={key}>
+                <dt className="text-secondary-500">{t(`barcode.labels.printer.details.${key}`)}</dt>
+                <dd className="break-all font-semibold">{value}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        ) : null}
+        {printer?.useWriteChannel && details.writeChannels?.length > 1 ? (
+          <label className="block text-secondary-600 dark:text-slate-300">
+            {t('barcode.labels.printer.details.channel')}
+            <select
+              className="input mt-1 h-9"
+              value={details.writeChannel}
+              onChange={(event) => {
+                printer.useWriteChannel(event.target.value);
+                setTick((value) => value + 1);
+              }}
+            >
+              {details.writeChannels.map((item) => (
+                <option key={item.uuid} value={item.uuid}>{`${item.label} (${item.flags.join(', ')})`}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <div>
+          <p className="font-semibold text-secondary-600 dark:text-slate-300">{t('barcode.labels.printer.details.services')}</p>
+          {details.services?.length ? (
+            <ul className="mt-1 space-y-1 font-mono text-[11px]">
+              {details.services.map((service) => (
+                <li key={service.uuid} className="break-all">
+                  {service.uuid}
+                  <ul className="pl-3 text-secondary-500">
+                    {service.characteristics.map((item) => (
+                      <li key={item.uuid}>{`${item.uuid} · ${item.flags.join(', ')}`}</li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.details.noServices')}</p>
+          )}
+        </div>
+        <div>
+          <p className="font-semibold text-secondary-600 dark:text-slate-300">{t('barcode.labels.printer.details.replies')}</p>
+          {details.replies?.length ? (
+            <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto font-mono text-[11px]">
+              {details.replies.slice(-12).map((reply, index) => (
+                <li key={`${reply.at}-${index}`} className="break-all">{`${reply.channel}: ${reply.hex}`}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.details.noReplies')}</p>
+          )}
+        </div>
+        <button type="button" className="btn-secondary h-8 px-3 text-xs" onClick={copy}>
+          {copied ? t('barcode.labels.printer.details.copied') : t('barcode.labels.printer.details.copy')}
+        </button>
+      </div>
+    </details>
+  );
+}
+
 export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds = [] }) {
   const { t } = useI18n();
   const money = (value) => formatCurrency(value, { symbol: t('currency.symbol') });
@@ -327,8 +423,10 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
       settings,
     );
 
+  const [failedDetails, setFailedDetails] = useState(null);
   const handleConnect = async (type) => {
     setActionError('');
+    setFailedDetails(null);
     setFinder(null);
     setSentMessage('');
     setPrinterBusy(type);
@@ -338,6 +436,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
       if (connection) setActivePrinter(connection);
     } catch (error) {
       setActionError(printerErrorText(error));
+      if (error?.details) setFailedDetails(error.details);
     } finally {
       setPrinterBusy('');
     }
@@ -765,6 +864,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                     )}
                   </div>
                 ) : null}
+                <PrinterDetails printer={printer} t={t} />
                 {printer.check ? (
                   <div className="mt-2">
                     <button
@@ -877,6 +977,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                   ) : null}
                 </div>
                 <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.connectHint')}</p>
+                {failedDetails ? <PrinterDetails failedDetails={failedDetails} t={t} /> : null}
               </>
             ) : (
               <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.unsupported')}</p>
