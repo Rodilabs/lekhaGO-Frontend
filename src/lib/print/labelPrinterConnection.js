@@ -446,32 +446,101 @@ function describeMap(map) {
 
 // ---------- Serial ----------
 
+// Classic Bluetooth printers (Serial Port Profile). Many pocket label printers,
+// such as those set up with the Printy Bunny app, only take print data this
+// way: Web Bluetooth cannot reach them, Web Serial can once they are paired.
+const BLUETOOTH_SERIAL_PORT = '00001101-0000-1000-8000-00805f9b34fb';
+
+/** Keeps reading what the printer says back ("AA" done, "ER" bad data, "OK"). */
+function readSerialReplies(port, onReply) {
+  let reader = null;
+  let stopped = false;
+  const done = (async () => {
+    while (!stopped && port.readable) {
+      try {
+        reader = port.readable.getReader();
+        for (;;) {
+          const { value, done: ended } = await reader.read();
+          if (ended || stopped) break;
+          if (value?.length) onReply(value);
+        }
+      } catch {
+        // A read error ends this reader; the loop opens another if the port is still open.
+      } finally {
+        try {
+          reader?.releaseLock();
+        } catch {
+          // Already released.
+        }
+      }
+      if (!stopped) await wait(200);
+    }
+  })();
+  return async () => {
+    stopped = true;
+    try {
+      await reader?.cancel();
+    } catch {
+      // Already closed.
+    }
+    await Promise.race([done, wait(500)]);
+  };
+}
+
 async function openSerial(port) {
-  if (!port.writable) await port.open({ baudRate: 9600 });
   const details = port.getInfo?.() || {};
-  const name = details.bluetoothServiceClassId ? 'Bluetooth printer (COM)' : 'Serial printer';
+  const bluetooth = Boolean(details.bluetoothServiceClassId);
+  // Bluetooth ignores the speed; wired serial printers mostly run at 9600.
+  if (!port.writable) await port.open({ baudRate: bluetooth ? 115200 : 9600 });
+  const name = bluetooth ? 'Bluetooth printer (COM)' : 'Serial printer';
+  const replies = [];
+  const listeners = new Set();
+  const stopReading = readSerialReplies(port, (bytes) => {
+    replies.push({ at: Date.now(), channel: 'serial', hex: toHex(bytes.slice(0, 64)) });
+    if (replies.length > 60) replies.shift();
+    listeners.forEach((listener) => listener());
+  });
   return {
     type: 'serial',
     name,
-    async write(bytes) {
+    // Pocket printers ask for small packets: 256 bytes with a short pause,
+    // as their own apps send, since Bluetooth COM ports have no flow control.
+    async write(bytes, { packetBytes = 0, packetPauseMs = 0 } = {}) {
+      const small = packetBytes > 0 || packetPauseMs > 0;
+      const chunk = small ? 256 : 4096;
       const writer = port.writable.getWriter();
       try {
-        const chunk = 4096;
         for (let offset = 0; offset < bytes.length; offset += chunk) {
           await writer.write(bytes.subarray(offset, offset + chunk));
+          if (small) await wait(Math.max(20, packetPauseMs));
         }
       } finally {
         writer.releaseLock();
       }
     },
+    details() {
+      return {
+        name,
+        connection: bluetooth ? 'Bluetooth serial (SPP)' : 'Serial',
+        bluetoothService: details.bluetoothServiceClassId || '',
+        usbVendorId: details.usbVendorId || 0,
+        usbProductId: details.usbProductId || 0,
+        replies: [...replies],
+      };
+    },
+    onReply(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     async close() {
       try {
+        await stopReading();
         await port.close();
       } catch {
         // Already gone.
       }
     },
-    info: { type: 'serial', name, usbVendorId: details.usbVendorId || 0, usbProductId: details.usbProductId || 0 },
+    info: { type: 'serial', name, bluetooth, usbVendorId: details.usbVendorId || 0, usbProductId: details.usbProductId || 0 },
   };
 }
 
@@ -494,7 +563,8 @@ export async function connectLabelPrinter(type) {
       });
       connection = await openBluetooth(device);
     } else if (type === 'serial') {
-      const port = await navigator.serial.requestPort();
+      // Also lists paired classic Bluetooth printers (Chrome and Edge 117+).
+      const port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [BLUETOOTH_SERIAL_PORT] });
       connection = await openSerial(port);
     } else {
       throw printerError('notSupported');
@@ -558,16 +628,29 @@ export async function forgetLabelPrinter(connection) {
 export async function sendToLabelPrinter(connection, job, { onProgress, prepare = false } = {}) {
   if (!connection) throw printerError('notConnected');
   const pieces = job instanceof Uint8Array ? [{ bytes: job, pauseMs: 0 }] : job;
+  const writePiece = ({ bytes, packetBytes, packetPauseMs }) => (packetBytes || packetPauseMs
+    ? connection.write(bytes, { packetBytes, packetPauseMs })
+    : connection.write(bytes));
+  let sent = 0;
   try {
     if (prepare && connection.prepare) await connection.prepare();
     for (let index = 0; index < pieces.length; index += 1) {
-      const { bytes, pauseMs, packetBytes, packetPauseMs } = pieces[index];
-      if (packetBytes || packetPauseMs) await connection.write(bytes, { packetBytes, packetPauseMs });
-      else await connection.write(bytes);
+      const { pauseMs } = pieces[index];
+      await writePiece(pieces[index]);
+      sent = index + 1;
       onProgress?.(index + 1, pieces.length);
       if (pauseMs > 0 && index < pieces.length - 1) await wait(pauseMs);
     }
   } catch (error) {
+    // Pieces marked `always` (a printer's "end job") still go out, so a
+    // failed send does not leave the printer stuck waiting.
+    for (const piece of pieces.slice(sent).filter((item) => item.always)) {
+      try {
+        await writePiece(piece);
+      } catch {
+        // Nothing more we can do.
+      }
+    }
     throw error?.code ? error : printerError('sendFailed', error);
   }
 }
