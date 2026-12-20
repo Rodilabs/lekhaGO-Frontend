@@ -139,6 +139,18 @@ thead th,
   @apply w-full rounded-xl border border-secondary-200 bg-surface px-3 py-2.5 text-base md:text-sm text-ink placeholder:text-secondary-400 focus:border-primary-400 focus:ring-primary-400;
 }
 
+/* Search inputs with a leading icon: give room so the icon never overlaps text */
+.input[class~="pl-9"],
+.input-compact[class~="pl-9"] {
+  padding-left: 2.25rem;
+}
+
+/* Hide the native clear (x) button of type="search" so it doesn't collide with the icon */
+.input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .input-compact {
   @apply rounded-xl border border-secondary-200 bg-surface px-3 py-2 text-sm text-ink placeholder:text-secondary-400 focus:border-primary-400 focus:ring-primary-400;
 }
