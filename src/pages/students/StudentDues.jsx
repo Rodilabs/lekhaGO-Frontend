@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Phone, RefreshCw } from 'lucide-react';
 import PageHeader from '@/components/layout/PageHeader';
-import Notice from '@/components/ui/Notice';
 import Avatar from '@/components/ui/Avatar';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import { useEnrollmentActions } from '@/components/students/useEnrollmentActions.jsx';
 import { useStudentLookups } from '@/components/students/useStudentLookups';
 import { useStudentsModule } from '@/components/students/useStudentsModule';
@@ -84,7 +84,8 @@ export default function StudentDues() {
           </div>
         </div>
 
-        {error ? <Notice tone="error" title={error} /> : null}
+        {error ? <StudentsErrorNotice title={error} onRetry={load} disabled={loading} /> : null}
+        {lookups.error ? <StudentsErrorNotice title={t('students.lookups.loadFailed')} onRetry={lookups.reload} disabled={lookups.loading} /> : null}
 
         {loading && !data ? (
           <p className="py-8 text-center text-sm text-secondary-500">{t('common.loading')}</p>
@@ -93,7 +94,7 @@ export default function StudentDues() {
             {t('students.dues.empty')}
           </p>
         ) : (
-          <ul className="divide-y divide-secondary-100">
+          <ul className={`divide-y divide-secondary-100 ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
             {items.map((item) => {
               const student = item.student || {};
               const due = toNumber(item.fees?.due ?? item.due);

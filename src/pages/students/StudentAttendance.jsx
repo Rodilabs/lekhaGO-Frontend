@@ -5,6 +5,7 @@ import PageHeader from '@/components/layout/PageHeader';
 import Notice from '@/components/ui/Notice';
 import Avatar from '@/components/ui/Avatar';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import { useStudentLookups } from '@/components/students/useStudentLookups';
 import { useStudentsModule } from '@/components/students/useStudentsModule';
 import { api } from '@/lib/api';
@@ -266,7 +267,8 @@ export default function StudentAttendance() {
         {!lookups.loading && lookups.shifts.length === 0 ? (
           <Notice tone="info" title={t('students.attendance.noShifts')} />
         ) : null}
-        {error ? <Notice tone="error" title={error} /> : null}
+        {error ? <StudentsErrorNotice title={error} onRetry={load} disabled={loading} /> : null}
+        {lookups.error ? <StudentsErrorNotice title={t('students.lookups.loadFailed')} onRetry={lookups.reload} disabled={lookups.loading} /> : null}
         {roster && roster.runsOnDate === false ? <Notice tone="warn" title={t('students.attendance.notRunning')} /> : null}
         {future ? <Notice tone="info" title={t('students.attendance.future')} /> : null}
         {!canMarkAttendance ? <Notice tone="info" title={t('students.attendance.viewOnly')} /> : null}
@@ -359,6 +361,7 @@ export default function StudentAttendance() {
                           type="button"
                           className="rounded-xl p-2 text-secondary-500 hover:bg-secondary-100"
                           title={t('students.attendance.addNote')}
+                          aria-label={`${t('students.attendance.addNote')}: ${item.name}`}
                           onClick={() => setOpenNotes((current) => new Set(current).add(item.enrollmentId))}
                         >
                           <MessageSquare size={16} />

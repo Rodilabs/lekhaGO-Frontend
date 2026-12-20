@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CheckCheck, RefreshCw } from 'lucide-react';
 import PageHeader from '@/components/layout/PageHeader';
-import Notice from '@/components/ui/Notice';
 import Pagination from '@/components/ui/Pagination';
 import { Badge } from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import { useEnrollmentActions } from '@/components/students/useEnrollmentActions.jsx';
 import { useStudentLookups } from '@/components/students/useStudentLookups';
 import { useStudentsModule } from '@/components/students/useStudentsModule';
@@ -156,7 +156,8 @@ export default function StudentEnrollments() {
           </button>
         ) : null}
 
-        {error ? <Notice tone="error" title={error} /> : null}
+        {error ? <StudentsErrorNotice title={error} onRetry={load} disabled={loading} /> : null}
+        {lookups.error ? <StudentsErrorNotice title={t('students.lookups.loadFailed')} onRetry={lookups.reload} disabled={lookups.loading} /> : null}
 
         {canManageStudents && activeOnPage.length ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary-50 px-3 py-2 text-sm dark:bg-slate-800/60">

@@ -49,6 +49,7 @@ export default function AsyncSearchableSelect({
   minQueryLength = 0,
   renderOption,
   dropdownMinWidth = 0,
+  ariaLabel = '',
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -206,6 +207,9 @@ export default function AsyncSearchableSelect({
           setOpen((previous) => !previous);
         }}
         disabled={disabled}
+        aria-label={ariaLabel || undefined}
+        aria-expanded={open}
+        aria-haspopup="listbox"
       >
         <span className={`flex-1 truncate ${selected ? 'text-ink' : 'text-secondary-400'}`}>
           {selected ? selected.label : placeholder}
@@ -254,7 +258,7 @@ export default function AsyncSearchableSelect({
             </div>
           </div>
 
-          <ul className="overflow-y-auto py-1" style={{ maxHeight: Math.max(96, dropdownStyle.maxHeight - 57) }}>
+          <ul className="overflow-y-auto py-1" role="listbox" style={{ maxHeight: Math.max(96, dropdownStyle.maxHeight - 57) }}>
             {loading ? (
               <li className="px-3 py-2.5 text-sm text-secondary-400">{loadingLabel}</li>
             ) : showPrompt ? (
@@ -265,12 +269,21 @@ export default function AsyncSearchableSelect({
               safeOptions.map((option) => (
                 <li
                   key={option.value}
+                  role="option"
+                  tabIndex={0}
+                  aria-selected={String(option.value) === String(value)}
                   className={`min-w-0 cursor-pointer px-4 py-3.5 text-base md:text-sm transition hover:bg-secondary-100 dark:hover:bg-slate-800 ${
                     String(option.value) === String(value)
                       ? 'bg-primary-50 font-semibold text-primary-700 dark:bg-primary-900/20 dark:text-primary-400'
                       : 'text-ink-light dark:text-secondary-300'
                   }`}
                   onClick={() => handleSelect(option)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      handleSelect(option);
+                    }
+                  }}
                 >
                   {renderOption ? renderOption(option) : option.label}
                 </li>

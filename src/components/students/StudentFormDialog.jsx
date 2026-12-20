@@ -11,6 +11,7 @@ import EnrollmentFields, {
   emptyEnrollmentForm,
   validateEnrollment,
 } from './EnrollmentFields.jsx';
+import StudentsErrorNotice from './StudentsErrorNotice.jsx';
 import { useStudentLookups } from './useStudentLookups';
 import { useStudentsModule } from './useStudentsModule';
 
@@ -47,6 +48,7 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
   const [enrollNow, setEnrollNow] = useState(false);
   const [enrollment, setEnrollment] = useState(emptyEnrollmentForm);
   const [codeWarning, setCodeWarning] = useState('');
+  const [checkingCode, setCheckingCode] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const lookups = useStudentLookups({ courses: !isEdit, shifts: !isEdit });
@@ -67,8 +69,9 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
     const code = trimmed(form.studentCode);
     if (!code) {
       setCodeWarning('');
-      return;
+      return false;
     }
+    setCheckingCode(true);
     try {
       const payload = await api.listStudents({ search: code, limit: 10 });
       const clash = asList(payload).some(
@@ -76,8 +79,12 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
           && String(item.id) !== String(student?.id || ''),
       );
       setCodeWarning(clash ? t('students.form.duplicateCode') : '');
+      return clash;
     } catch {
       setCodeWarning('');
+      return false;
+    } finally {
+      setCheckingCode(false);
     }
   };
 
@@ -101,6 +108,8 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
         return;
       }
     }
+
+    if (await checkCode()) return;
 
     const studentFields = {
       studentCode: trimmed(form.studentCode),
@@ -149,8 +158,8 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
       <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
         {t('common.cancel')}
       </button>
-      <button type="submit" form="student-form" className="btn-primary" disabled={saving}>
-        {saving ? t('common.saving') : isEdit ? t('students.form.save') : t('students.form.register')}
+      <button type="submit" form="student-form" className="btn-primary" disabled={saving || checkingCode}>
+        {saving || checkingCode ? t('common.saving') : isEdit ? t('students.form.save') : t('students.form.register')}
       </button>
     </div>
   );
@@ -194,6 +203,7 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
               value={form.partyId}
               selectedOption={form.partyOption}
               placeholder={t('students.form.pickCustomer')}
+              ariaLabel={t('students.form.pickCustomer')}
               onChange={(option) => update({ partyId: option?.value || '', partyOption: option || null })}
             />
             <p className="mt-1 text-xs text-secondary-500">{t('students.form.pickCustomerHint')}</p>
@@ -263,7 +273,10 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
               className="input"
               maxLength={50}
               value={form.studentCode}
-              onChange={(event) => update({ studentCode: event.target.value })}
+              onChange={(event) => {
+                update({ studentCode: event.target.value });
+                setCodeWarning('');
+              }}
               onBlur={checkCode}
             />
             <p className={`mt-1 text-xs ${codeWarning ? 'text-amber-700' : 'text-secondary-500'}`}>
@@ -354,6 +367,7 @@ export default function StudentFormDialog({ isOpen, student = null, onClose, onS
             </label>
             {enrollNow ? (
               <div className="mt-4">
+                {lookups.error ? <StudentsErrorNotice title={t('students.lookups.loadFailed')} onRetry={lookups.reload} disabled={lookups.loading} /> : null}
                 <EnrollmentFields
                   value={enrollment}
                   onChange={setEnrollment}

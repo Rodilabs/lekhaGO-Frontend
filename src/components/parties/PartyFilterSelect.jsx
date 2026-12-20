@@ -13,6 +13,7 @@ export default function PartyFilterSelect({
   placeholder,
   searchPlaceholder,
   showPhone = true,
+  ariaLabel,
 }) {
   const { t } = useI18n();
   const normalizedType = type && type !== 'both' ? type : undefined;
@@ -95,6 +96,7 @@ export default function PartyFilterSelect({
       minQueryLength={0}
       dropdownMinWidth={320}
       renderOption={renderPartyOption}
+      ariaLabel={ariaLabel || placeholder || t('services.allParties')}
     />
   );
 }

@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { GraduationCap, Plus, RefreshCw, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { BookOpenCheck, CalendarCheck, ChevronDown, FilterX, GraduationCap, Phone, Plus, RefreshCw, Search, SlidersHorizontal, UserRoundCheck, WalletCards } from 'lucide-react';
 import PageHeader from '@/components/layout/PageHeader';
-import Notice from '@/components/ui/Notice';
 import Pagination from '@/components/ui/Pagination';
 import Avatar from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
 import StudentFormDialog from '@/components/students/StudentFormDialog.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import { useStudentLookups } from '@/components/students/useStudentLookups';
 import { useStudentsModule } from '@/components/students/useStudentsModule';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
@@ -19,229 +19,76 @@ import { STATUS_BADGE, toNumber } from '@/lib/students/utils';
 
 const EMPTY_FILTERS = { status: '', courseId: '', shiftId: '', hasDue: false };
 
+function StudentSkeleton({ label }) {
+  return <div className="space-y-3" role="status"><span className="sr-only">{label}</span>{[1, 2, 3, 4].map((row) => <div key={row} className="flex items-center gap-3 rounded-2xl border border-secondary-100 p-4"><div className="h-10 w-10 animate-pulse rounded-xl bg-secondary-100" /><div className="min-w-0 flex-1 space-y-2"><div className="h-3 w-1/3 animate-pulse rounded bg-secondary-100" /><div className="h-2.5 w-1/2 animate-pulse rounded bg-secondary-100" /></div><div className="h-3 w-16 animate-pulse rounded bg-secondary-100" /></div>)}</div>;
+}
+
+function SummaryCard({ icon: Icon, label, value, tone = 'text-ink', detail }) {
+  return <div className="relative overflow-hidden rounded-2xl border border-secondary-200/80 bg-surface p-4 shadow-sm shadow-secondary-900/[0.03]"><div className="flex items-start justify-between gap-3"><div><p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-secondary-400">{label}</p><p className={`mt-2 text-2xl font-semibold tracking-tight ${tone}`}>{value}</p>{detail ? <p className="mt-1 text-xs text-secondary-500">{detail}</p> : null}</div><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary-50 text-primary"><Icon size={17} strokeWidth={2.2} /></span></div></div>;
+}
+
+function QuickAction({ to, icon: Icon, label, description }) {
+  return <Link to={to} className="group flex min-h-[84px] items-start gap-3 rounded-2xl border border-secondary-200 bg-surface p-3 transition hover:-translate-y-0.5 hover:border-primary-200 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary"><Icon size={17} /></span><span className="min-w-0"><span className="block text-sm font-semibold text-ink group-hover:text-primary">{label}</span><span className="mt-1 block text-xs leading-5 text-secondary-500">{description}</span></span></Link>;
+}
+
+function StudentRow({ student, t, mobile = false }) {
+  const due = toNumber(student.courseFeeDue);
+  const courses = (student.activeCourses || []).map((course) => course?.name || course).filter(Boolean);
+  const profileUrl = `/app/students/${student.id}`;
+
+  if (mobile) return <li className="group"><div className="flex items-start gap-3 py-4"><Link to={profileUrl} aria-label={`${t('students.openProfile')}: ${student.name}`}><Avatar src={student.avatarUrl} name={student.name} size="md" fallbackClassName="bg-primary-100 text-primary-700" /></Link><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><Link to={profileUrl} className="block truncate font-semibold text-ink hover:text-primary">{student.name}</Link><p className="mt-0.5 truncate text-xs text-secondary-500">{[student.studentCode, student.phone].filter(Boolean).join(' · ') || t('students.noPhone')}</p></div><Badge size="sm" variant={STATUS_BADGE[student.status] || 'default'} dot>{t(`students.status.${student.status || 'active'}`)}</Badge></div><div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-secondary-500"><span className="inline-flex items-center gap-1 rounded-full bg-secondary-50 px-2 py-1"><BookOpenCheck size={12} />{courses.length ? courses.join(', ') : t('students.list.noCourse')}</span>{due > 0 ? <span className="font-semibold text-rose-600">{formatMoney(t, due)} {t('students.list.feeDue')}</span> : null}</div><div className="mt-3 flex gap-2"><Link to={profileUrl} className="btn-secondary min-h-[40px] px-3 py-2 text-xs">{t('students.profile')}</Link>{student.phone ? <a href={`tel:${student.phone}`} className="btn-ghost min-h-[40px] px-3 py-2 text-xs" aria-label={`${t('students.callStudent')}: ${student.name}`}><Phone size={14} /></a> : null}</div></div></div></li>;
+
+  return <tr className="group border-b border-secondary-100/80 last:border-0 hover:bg-primary-50/30"><td className="py-3.5 pr-4"><Link to={profileUrl} className="flex min-w-0 items-center gap-3"><Avatar src={student.avatarUrl} name={student.name} size="sm" fallbackClassName="bg-primary-100 text-primary-700" /><span className="min-w-0"><span className="block truncate font-semibold text-ink group-hover:text-primary">{student.name}</span><span className="mt-0.5 block truncate text-xs text-secondary-500">{student.guardianName || t('students.list.noGuardian')}</span></span></Link></td><td className="py-3.5 pr-4 text-secondary-600">{student.studentCode || '—'}</td><td className="py-3.5 pr-4">{student.phone ? <a href={`tel:${student.phone}`} className="inline-flex items-center gap-1.5 text-secondary-600 hover:text-primary"><Phone size={13} />{student.phone}</a> : <span className="text-secondary-400">—</span>}</td><td className="max-w-[220px] py-3.5 pr-4"><span className="block truncate text-secondary-600">{courses.join(', ') || t('students.list.noCourse')}</span></td><td className={`py-3.5 pr-4 text-right font-semibold tabular-nums ${due > 0 ? 'text-rose-600' : 'text-secondary-500'}`}>{formatMoney(t, due)}</td><td className="py-3.5 text-right"><Badge size="sm" variant={STATUS_BADGE[student.status] || 'default'} dot>{t(`students.status.${student.status || 'active'}`)}</Badge></td></tr>;
+}
+
 export default function Students() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const { businessId } = useAuth();
   const { canManageStudents, handleError } = useStudentsModule();
   const lookups = useStudentLookups({ includeInactive: true });
-
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebouncedValue(search, 300);
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [sortBy, setSortBy] = useState('name');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [data, setData] = useState({ items: [], total: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [registerOpen, setRegisterOpen] = useState(false);
-
   const hasFilters = Boolean(debouncedSearch.trim() || filters.status || filters.courseId || filters.shiftId || filters.hasDue);
 
   const load = useCallback(async ({ force = false } = {}) => {
     if (!businessId) return;
-    setLoading(true);
-    setError('');
+    setLoading(true); setError('');
     try {
-      const payload = await api.listStudents({
-        search: debouncedSearch.trim() || undefined,
-        status: filters.status || undefined,
-        courseId: filters.courseId || undefined,
-        shiftId: filters.shiftId || undefined,
-        hasDue: filters.hasDue ? true : undefined,
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-      }, { force });
-      setData({
-        items: Array.isArray(payload?.items) ? payload.items : [],
-        total: toNumber(payload?.total),
-      });
-    } catch (err) {
-      const message = handleError(err);
-      if (message) setError(message);
-    } finally {
-      setLoading(false);
-    }
+      const payload = await api.listStudents({ search: debouncedSearch.trim() || undefined, status: filters.status || undefined, courseId: filters.courseId || undefined, shiftId: filters.shiftId || undefined, hasDue: filters.hasDue ? true : undefined, limit: pageSize, offset: (page - 1) * pageSize }, { force });
+      setData({ items: Array.isArray(payload?.items) ? payload.items : [], total: toNumber(payload?.total) });
+    } catch (err) { const message = handleError(err); if (message) setError(message); } finally { setLoading(false); }
   }, [businessId, debouncedSearch, filters, handleError, page, pageSize]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch, filters, pageSize]);
-
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { setPage(1); }, [debouncedSearch, filters, pageSize]);
   const setFilter = (patch) => setFilters((current) => ({ ...current, ...patch }));
+  const clearFilters = () => { setSearch(''); setFilters(EMPTY_FILTERS); setPage(1); };
+  const items = useMemo(() => [...data.items].sort((a, b) => { if (sortBy === 'due') return toNumber(b.courseFeeDue) - toNumber(a.courseFeeDue); if (sortBy === 'status') return String(a.status || 'active').localeCompare(String(b.status || 'active')) || String(a.name || '').localeCompare(String(b.name || '')); return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }); }), [data.items, sortBy]);
+  const summary = useMemo(() => ({ visible: items.length, active: items.filter((student) => student.status !== 'inactive').length, dueStudents: items.filter((student) => toNumber(student.courseFeeDue) > 0).length, dueTotal: items.reduce((total, student) => total + toNumber(student.courseFeeDue), 0), courses: new Set(items.flatMap((student) => (student.activeCourses || []).map((course) => course?.id || course?.name || course))).size }), [items]);
 
-  return (
-    <div>
-      <PageHeader
-        title={t('students.title')}
-        subtitle={t('students.subtitle')}
-        action={(
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className="btn-secondary flex items-center gap-2" onClick={() => load({ force: true })} disabled={loading}>
-              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-              {t('common.refresh')}
-            </button>
-            {canManageStudents ? (
-              <button type="button" className="btn-primary flex items-center gap-2" onClick={() => setRegisterOpen(true)}>
-                <Plus size={16} />
-                {t('students.list.register')}
-              </button>
-            ) : null}
-          </div>
-        )}
-      />
-      <StudentsTabs />
+  return <div className="space-y-5 pb-4">
+    <PageHeader title={t('students.title')} subtitle={t('students.subtitle')} action={<div className="flex flex-wrap gap-2"><button type="button" className="btn-secondary flex items-center gap-2" onClick={() => load({ force: true })} disabled={loading}><RefreshCw size={16} className={loading ? 'animate-spin' : ''} /><span className="hidden sm:inline">{t('common.refresh')}</span></button>{canManageStudents ? <button type="button" className="btn-primary flex items-center gap-2" onClick={() => setRegisterOpen(true)}><Plus size={16} />{t('students.list.register')}</button> : null}</div>} />
+    <StudentsTabs />
 
-      <section className="card space-y-4 p-4 md:p-5">
-        <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto]">
-          <label className="relative block">
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary-400" />
-            <input
-              className="input pl-9"
-              type="search"
-              value={search}
-              placeholder={t('students.list.searchPlaceholder')}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </label>
-          <select className="input" value={filters.status} onChange={(event) => setFilter({ status: event.target.value })}>
-            <option value="">{t('students.list.allStatuses')}</option>
-            <option value="active">{t('students.status.active')}</option>
-            <option value="inactive">{t('students.status.inactive')}</option>
-          </select>
-          <select className="input" value={filters.courseId} onChange={(event) => setFilter({ courseId: event.target.value })}>
-            <option value="">{t('students.list.allCourses')}</option>
-            {lookups.courses.map((course) => (
-              <option key={course.id} value={course.id}>{course.name}</option>
-            ))}
-          </select>
-          <select className="input" value={filters.shiftId} onChange={(event) => setFilter({ shiftId: event.target.value })}>
-            <option value="">{t('students.list.allShifts')}</option>
-            {lookups.shifts.map((shift) => (
-              <option key={shift.id} value={shift.id}>{shift.name}</option>
-            ))}
-          </select>
-          <label className="flex min-h-[44px] items-center gap-2 whitespace-nowrap text-sm font-semibold text-secondary-700">
-            <input type="checkbox" checked={filters.hasDue} onChange={(event) => setFilter({ hasDue: event.target.checked })} />
-            {t('students.list.owesFees')}
-          </label>
-        </div>
+    <section className="card space-y-3 p-4 md:p-5"><div><h3 className="font-serif text-lg font-semibold text-ink">{t('students.quickActions.title')}</h3><p className="mt-1 text-sm text-secondary-500">{t('students.quickActions.subtitle')}</p></div><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{canManageStudents ? <button type="button" className="group flex min-h-[84px] items-start gap-3 rounded-2xl border border-primary-200 bg-primary-50/60 p-3 text-left transition hover:-translate-y-0.5 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-400" onClick={() => setRegisterOpen(true)}><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-white"><Plus size={17} /></span><span className="min-w-0"><span className="block text-sm font-semibold text-ink group-hover:text-primary">{t('students.quickActions.register')}</span><span className="mt-1 block text-xs leading-5 text-secondary-500">{t('students.quickActions.registerHint')}</span></span></button> : null}<QuickAction to="/app/students/enrollments" icon={BookOpenCheck} label={t('students.quickActions.enrollments')} description={t('students.quickActions.enrollmentsHint')} /><QuickAction to="/app/students/attendance" icon={CalendarCheck} label={t('students.quickActions.attendance')} description={t('students.quickActions.attendanceHint')} /><QuickAction to="/app/students/dues" icon={WalletCards} label={t('students.quickActions.dues')} description={t('students.quickActions.duesHint')} /></div></section>
 
-        {error ? <Notice tone="error" title={error} /> : null}
+    <section className="rounded-3xl border border-primary-100 bg-primary-50/60 p-4 md:p-5"><div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between"><div><div className="flex items-center gap-2 text-primary-700"><GraduationCap size={18} /><p className="text-sm font-semibold">{t('students.overview')}</p></div><p className="mt-1 text-sm text-secondary-600">{t('students.overviewHint')}</p></div><div className="flex items-center gap-2 text-xs font-semibold text-secondary-500"><span>{t('students.showingResults', { count: summary.visible })}</span><span className="text-secondary-300">·</span><span>{t('students.pageResults', { page, pages: Math.max(Math.ceil(data.total / pageSize), 1) })}</span></div></div><div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><SummaryCard icon={UserRoundCheck} label={t('students.totalStudents')} value={data.total} detail={`${summary.active} ${t('students.status.active').toLowerCase()} ${t('students.visibleStudents').toLowerCase()}`} /><SummaryCard icon={GraduationCap} label={t('students.visibleStudents')} value={summary.visible} detail={hasFilters ? t('students.activeFilter') : t('students.noActiveFilters')} /><SummaryCard icon={WalletCards} label={t('students.withFeesDue')} value={summary.dueStudents} tone={summary.dueStudents ? 'text-rose-600' : 'text-ink'} detail={summary.dueTotal ? formatMoney(t, summary.dueTotal) : t('students.list.feeDue')} /><SummaryCard icon={BookOpenCheck} label={t('students.activeCourses')} value={summary.courses} detail={t('students.list.courses')} /></div></section>
 
-        {loading && data.items.length === 0 ? (
-          <p className="py-10 text-center text-sm text-secondary-500">{t('common.loading')}</p>
-        ) : data.items.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-secondary-200 py-12 text-center">
-            <GraduationCap size={28} className="text-secondary-400" />
-            <p className="text-sm text-secondary-500">
-              {hasFilters ? t('students.list.emptyFiltered') : t('students.list.empty')}
-            </p>
-            {!hasFilters && canManageStudents ? (
-              <button type="button" className="btn-primary flex items-center gap-2" onClick={() => setRegisterOpen(true)}>
-                <Plus size={16} />
-                {t('students.list.register')}
-              </button>
-            ) : null}
-          </div>
-        ) : (
-          <>
-            <ul className="divide-y divide-secondary-100 md:hidden">
-              {data.items.map((student) => (
-                <li key={student.id}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center gap-3 py-3 text-left"
-                    onClick={() => navigate(`/app/students/${student.id}`)}
-                  >
-                    <Avatar src={student.avatarUrl} name={student.name} size="md" fallbackClassName="bg-secondary-100 text-secondary-600" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold text-ink">{student.name}</span>
-                      <span className="block truncate text-xs text-secondary-500">
-                        {[student.studentCode, student.phone].filter(Boolean).join(' · ')}
-                      </span>
-                      <span className="block truncate text-xs text-secondary-500">
-                        {(student.activeCourses || []).map((course) => course?.name || course).join(', ') || t('students.list.noCourse')}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-right">
-                      {toNumber(student.courseFeeDue) > 0 ? (
-                        <span className="block text-sm font-semibold tabular-nums text-rose-600">{formatMoney(t, student.courseFeeDue)}</span>
-                      ) : null}
-                      <Badge size="sm" variant={STATUS_BADGE[student.status] || 'default'}>{t(`students.status.${student.status || 'active'}`)}</Badge>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full min-w-[720px] text-left text-sm">
-                <thead>
-                  <tr className="border-b border-secondary-100 text-[11px] uppercase tracking-wide text-secondary-400">
-                    <th className="py-2 pr-3 font-semibold">{t('students.list.student')}</th>
-                    <th className="py-2 pr-3 font-semibold">{t('students.list.code')}</th>
-                    <th className="py-2 pr-3 font-semibold">{t('students.list.phone')}</th>
-                    <th className="py-2 pr-3 font-semibold">{t('students.list.courses')}</th>
-                    <th className="py-2 pr-3 text-right font-semibold">{t('students.list.feeDue')}</th>
-                    <th className="py-2 font-semibold">{t('common.status')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((student) => (
-                    <tr
-                      key={student.id}
-                      className="cursor-pointer border-b border-secondary-50 last:border-0 hover:bg-secondary-50/60"
-                      onClick={() => navigate(`/app/students/${student.id}`)}
-                    >
-                      <td className="py-3 pr-3">
-                        <div className="flex items-center gap-3">
-                          <Avatar src={student.avatarUrl} name={student.name} size="sm" fallbackClassName="bg-secondary-100 text-secondary-600" />
-                          <span className="font-semibold text-ink">{student.name}</span>
-                        </div>
-                      </td>
-                      <td className="py-3 pr-3 text-secondary-600">{student.studentCode || '—'}</td>
-                      <td className="py-3 pr-3 text-secondary-600">{student.phone || '—'}</td>
-                      <td className="max-w-[240px] truncate py-3 pr-3 text-secondary-600">
-                        {(student.activeCourses || []).map((course) => course?.name || course).join(', ') || '—'}
-                      </td>
-                      <td className={`py-3 pr-3 text-right font-semibold tabular-nums ${toNumber(student.courseFeeDue) > 0 ? 'text-rose-600' : 'text-secondary-500'}`}>
-                        {formatMoney(t, student.courseFeeDue)}
-                      </td>
-                      <td className="py-3">
-                        <Badge size="sm" variant={STATUS_BADGE[student.status] || 'default'}>{t(`students.status.${student.status || 'active'}`)}</Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              total={data.total}
-              onPageChange={setPage}
-              onPageSizeChange={setPageSize}
-              pageSizeOptions={[20, 50, 100, 200]}
-            />
-          </>
-        )}
-      </section>
-
-      <StudentFormDialog
-        isOpen={registerOpen}
-        onClose={() => setRegisterOpen(false)}
-        onSaved={(student) => {
-          setRegisterOpen(false);
-          if (student?.id) navigate(`/app/students/${student.id}`);
-          else load({ force: true });
-        }}
-      />
-    </div>
-  );
+    <section className="card space-y-4 p-4 md:p-5"><div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div className="flex items-center gap-2"><SlidersHorizontal size={17} className="text-primary" /><h3 className="font-serif text-lg font-semibold text-ink">{t('students.filterSummary')}</h3></div><div className="flex flex-wrap items-center gap-2">{hasFilters ? <button type="button" className="btn-ghost min-h-[40px] px-3 py-2 text-xs" onClick={clearFilters}><FilterX size={14} />{t('students.clearFilters')}</button> : null}<label className="sr-only" htmlFor="student-sort">{t('students.sortBy')}</label><div className="relative"><select id="student-sort" className="input min-h-[40px] appearance-none py-2 pr-9 text-xs font-semibold" value={sortBy} onChange={(event) => setSortBy(event.target.value)}><option value="name">{t('students.sortBy')}: {t('students.sortName')}</option><option value="due">{t('students.sortBy')}: {t('students.sortDue')}</option><option value="status">{t('students.sortBy')}: {t('students.sortStatus')}</option></select><ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-secondary-400" /></div></div></div>
+      <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto]"><label className="relative block"><span className="sr-only">{t('students.list.searchPlaceholder')}</span><Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary-400" /><input id="student-search" className="input pl-9" type="search" value={search} placeholder={t('students.list.searchPlaceholder')} onChange={(event) => setSearch(event.target.value)} /></label><label className="sr-only" htmlFor="student-status">{t('students.list.allStatuses')}</label><select id="student-status" className="input" value={filters.status} onChange={(event) => setFilter({ status: event.target.value })}><option value="">{t('students.list.allStatuses')}</option><option value="active">{t('students.status.active')}</option><option value="inactive">{t('students.status.inactive')}</option></select><label className="sr-only" htmlFor="student-course">{t('students.list.allCourses')}</label><select id="student-course" className="input" value={filters.courseId} onChange={(event) => setFilter({ courseId: event.target.value })}><option value="">{t('students.list.allCourses')}</option>{lookups.courses.map((course) => <option key={course.id} value={course.id}>{course.name}</option>)}</select><label className="sr-only" htmlFor="student-shift">{t('students.list.allShifts')}</label><select id="student-shift" className="input" value={filters.shiftId} onChange={(event) => setFilter({ shiftId: event.target.value })}><option value="">{t('students.list.allShifts')}</option>{lookups.shifts.map((shift) => <option key={shift.id} value={shift.id}>{shift.name}</option>)}</select><label className="flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl border border-secondary-200 bg-surface px-3 text-sm font-semibold text-secondary-700"><input type="checkbox" checked={filters.hasDue} onChange={(event) => setFilter({ hasDue: event.target.checked })} />{t('students.list.owesFees')}</label></div>
+      {error ? <StudentsErrorNotice title={error} onRetry={() => load({ force: true })} disabled={loading} /> : null}
+      {lookups.error ? <StudentsErrorNotice title={t('students.lookups.loadFailed')} onRetry={lookups.reload} disabled={lookups.loading} /> : null}
+      {loading && data.items.length === 0 ? <StudentSkeleton label={t('students.loadingRecords')} /> : data.items.length === 0 ? <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-secondary-200 bg-secondary-50/50 py-14 text-center"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary-100 text-primary-700"><GraduationCap size={25} /></span><div><p className="font-semibold text-ink">{hasFilters ? t('students.list.emptyFiltered') : t('students.list.empty')}</p><p className="mt-1 text-sm text-secondary-500">{hasFilters ? t('students.clearFilters') : t('students.subtitle')}</p></div><div className="flex flex-wrap justify-center gap-2">{hasFilters ? <button type="button" className="btn-secondary" onClick={clearFilters}>{t('students.clearFilters')}</button> : null}{!hasFilters && canManageStudents ? <button type="button" className="btn-primary flex items-center gap-2" onClick={() => setRegisterOpen(true)}><Plus size={16} />{t('students.list.register')}</button> : null}</div></div> : <><ul className="divide-y divide-secondary-100 md:hidden">{items.map((student) => <StudentRow key={student.id} student={student} t={t} mobile />)}</ul><div className="hidden overflow-x-auto md:block"><table className="w-full min-w-[820px] text-left text-sm"><thead><tr className="border-b border-secondary-100 text-[11px] uppercase tracking-[0.1em] text-secondary-400"><th className="py-2.5 pr-4 font-semibold">{t('students.list.student')}</th><th className="py-2.5 pr-4 font-semibold">{t('students.list.code')}</th><th className="py-2.5 pr-4 font-semibold">{t('students.list.phone')}</th><th className="py-2.5 pr-4 font-semibold">{t('students.list.courses')}</th><th className="py-2.5 pr-4 text-right font-semibold">{t('students.list.feeDue')}</th><th className="py-2.5 text-right font-semibold">{t('common.status')}</th></tr></thead><tbody>{items.map((student) => <StudentRow key={student.id} student={student} t={t} />)}</tbody></table></div><Pagination page={page} pageSize={pageSize} total={data.total} onPageChange={setPage} onPageSizeChange={setPageSize} pageSizeOptions={[20, 50, 100, 200]} /></>}
+    </section>
+    <StudentFormDialog isOpen={registerOpen} onClose={() => setRegisterOpen(false)} onSaved={(student) => { setRegisterOpen(false); if (student?.id) navigate(`/app/students/${student.id}`); else load({ force: true }); }} />
+  </div>;
 }

@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Dialog } from '@/components/ui/Dialog.tsx';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import { useStudentsModule } from '@/components/students/useStudentsModule';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { api } from '@/lib/api';
@@ -232,7 +233,7 @@ export default function StudentCourses() {
           </select>
         </div>
 
-        {error ? <Notice tone="error" title={error} /> : null}
+        {error ? <StudentsErrorNotice title={error} onRetry={load} disabled={loading} /> : null}
 
         {loading && courses.length === 0 ? (
           <p className="py-8 text-center text-sm text-secondary-500">{t('common.loading')}</p>

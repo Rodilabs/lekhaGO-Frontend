@@ -20,16 +20,16 @@ export default function StudentsTabs() {
   if (visible.length < 2) return null;
 
   return (
-    <nav className="no-scrollbar -mx-1 mb-5 flex gap-1 overflow-x-auto px-1" aria-label={t('students.title')}>
+    <nav className="no-scrollbar -mx-1 mb-5 flex gap-1 overflow-x-auto px-1 pb-1" aria-label={t('students.title')}>
       {visible.map((tab) => (
         <NavLink
           key={tab.key}
           to={tab.to}
           end={tab.end}
-          className={({ isActive }) => `shrink-0 rounded-xl px-3.5 py-2 text-sm font-semibold transition ${
+          className={({ isActive }) => `shrink-0 rounded-xl border px-3.5 py-2 text-sm font-semibold transition ${
             isActive
-              ? 'bg-primary text-white shadow-sm'
-              : 'text-secondary-600 hover:bg-primary/10'
+              ? 'border-primary bg-primary text-white shadow-sm shadow-primary/20'
+              : 'border-transparent text-secondary-600 hover:border-primary-100 hover:bg-primary-50 hover:text-primary-700'
           }`}
         >
           {t(`students.tabs.${tab.key}`)}

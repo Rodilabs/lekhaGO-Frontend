@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Dialog } from '@/components/ui/Dialog.tsx';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import { useStudentsModule } from '@/components/students/useStudentsModule';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -198,7 +199,7 @@ export default function StudentShifts() {
       <StudentsTabs />
 
       <section className="card space-y-4 p-4 md:p-5">
-        {error ? <Notice tone="error" title={error} /> : null}
+        {error ? <StudentsErrorNotice title={error} onRetry={load} disabled={loading} /> : null}
         {loading && shifts.length === 0 ? (
           <p className="py-8 text-center text-sm text-secondary-500">{t('common.loading')}</p>
         ) : shifts.length === 0 ? (

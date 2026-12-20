@@ -6,6 +6,7 @@ import Avatar from '@/components/ui/Avatar';
 import { Badge } from '@/components/ui/Badge';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.jsx';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import StudentFormDialog from '@/components/students/StudentFormDialog.jsx';
 import EnrollDialog from '@/components/students/EnrollDialog.jsx';
 import EnrollmentCard from '@/components/students/EnrollmentCard.jsx';
@@ -103,7 +104,7 @@ export default function StudentDetail() {
     return (
       <div className="space-y-4">
         <StudentsTabs />
-        <Notice tone="error" title={error || t('students.detail.notFound')} />
+        <StudentsErrorNotice title={error || t('students.detail.notFound')} onRetry={load} disabled={loading} />
         <Link to="/app/students" className="btn-secondary inline-flex items-center gap-2">
           <ArrowLeft size={16} />
           {t('students.detail.back')}

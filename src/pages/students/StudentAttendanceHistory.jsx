@@ -4,6 +4,7 @@ import { ArrowLeft, RefreshCw } from 'lucide-react';
 import PageHeader from '@/components/layout/PageHeader';
 import Notice from '@/components/ui/Notice';
 import StudentsTabs from '@/components/students/StudentsTabs.jsx';
+import StudentsErrorNotice from '@/components/students/StudentsErrorNotice.jsx';
 import { useStudentsModule } from '@/components/students/useStudentsModule';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n.jsx';
@@ -117,7 +118,7 @@ export default function StudentAttendanceHistory() {
           </div>
         </div>
         {rangeInvalid ? <Notice tone="error" title={t('students.history.rangeInvalid')} /> : null}
-        {error ? <Notice tone="error" title={error} /> : null}
+        {error ? <StudentsErrorNotice title={error} onRetry={load} disabled={loading} /> : null}
 
         {data ? (
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">

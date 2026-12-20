@@ -8,6 +8,7 @@ import EnrollmentFields, {
   emptyEnrollmentForm,
   validateEnrollment,
 } from './EnrollmentFields.jsx';
+import StudentsErrorNotice from './StudentsErrorNotice.jsx';
 import { useStudentLookups } from './useStudentLookups';
 import { useStudentsModule } from './useStudentsModule';
 
@@ -70,6 +71,7 @@ export default function EnrollDialog({ isOpen, student, onClose, onSaved }) {
       <form id="enroll-form" className="space-y-4" onSubmit={submit}>
         {student?.name ? <p className="text-sm font-semibold text-ink">{student.name}</p> : null}
         {error ? <Notice tone="error" title={error} /> : null}
+        {lookups.error ? <StudentsErrorNotice title={t('students.lookups.loadFailed')} onRetry={lookups.reload} disabled={lookups.loading} /> : null}
         {lookups.loading ? (
           <p className="py-6 text-center text-sm text-secondary-500">{t('common.loading')}</p>
         ) : (
