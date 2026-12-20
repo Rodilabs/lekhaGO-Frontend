@@ -9,7 +9,16 @@ import {
   languageForPrinter,
   normalizePrinterOptions,
 } from './labelPrinterCommands';
-import { DELI_FRAME_HELLO, crc32, deliFrame, portablePrinterByName, zlibSmallWindow } from './portablePrinterCommands';
+import {
+  DELI_FRAME_HELLO,
+  FANGY_STOP,
+  FANGY_TABLE,
+  crc32,
+  deliFrame,
+  fangyCompress,
+  portablePrinterByName,
+  zlibSmallWindow,
+} from './portablePrinterCommands';
 
 const join = (pieces) => {
   const out = new Uint8Array(pieces.reduce((sum, piece) => sum + piece.bytes.length, 0));
@@ -178,12 +187,54 @@ describe('Deli framed language', () => {
   });
 });
 
+describe('Printy Bunny (FANGY) language', () => {
+  const label = { width: 384, height: 3, rowBytes: 48, black: new Uint8Array(48 * 3).map((_, i) => (i * 37) & 0xff) };
+
+  it('uses a table that swaps every byte for a different one, as the app does', () => {
+    expect(FANGY_TABLE.length).toBe(256);
+    expect(new Set(FANGY_TABLE).size).toBe(256);
+    expect([FANGY_TABLE[0x00], FANGY_TABLE[0xff], FANGY_TABLE[0x80]]).toEqual([0xc2, 0xb8, 0x03]);
+  });
+
+  it('swaps the picture through the table, then compresses with a 1 KB window', () => {
+    const packed = fangyCompress(label.black);
+    expect(hex(packed.slice(0, 2))).toBe('28 91');
+    const unpacked = inflateSync(packed);
+    expect([...unpacked]).toEqual([...label.black].map((byte) => FANGY_TABLE[byte]));
+  });
+
+  it('wakes alone, sets density, starts the job and sends each copy, then always stops', () => {
+    const pieces = buildPiecesFromDots([{ dots: label, count: 2 }], size({ language: 'fangy', gapMm: 2 }));
+    expect(hex(pieces[0].bytes)).toBe(hex(new Uint8Array(12)));
+    expect(pieces[0].pauseMs).toBeGreaterThanOrEqual(300);
+    expect(hex(pieces[1].bytes)).toBe('10 ff 10 00 01');
+    expect(hex(pieces[2].bytes)).toBe('10 ff f1 01 1f 80 01 10');
+    const copies = pieces.slice(3, -1);
+    expect(copies).toHaveLength(2);
+    const copy = copies[0].bytes;
+    const packed = fangyCompress(label.black);
+    expect(hex(copy.slice(0, 15))).toBe(hex([0x1f, 0x11, 0x51, 0x1f, 0x10, 0, 48, 0, 3, 0, 0, 0, packed.length, ...packed.slice(0, 2)]));
+    expect(hex(copy.slice(-5))).toBe('1d 0c 1f 11 50');
+    expect(hex(pieces.at(-1).bytes)).toBe(hex(FANGY_STOP));
+    expect(pieces.at(-1).always).toBe(true);
+  });
+
+  it('feeds 120 dots on a continuous roll and centres a narrow label on the 384-dot head', () => {
+    const pieces = buildPiecesFromDots([{ dots, count: 1 }], size({ language: 'fangy', gapMm: 0, darkness: 'dark' }));
+    expect(hex(pieces[1].bytes)).toBe('10 ff 10 00 02');
+    const copy = pieces[3].bytes;
+    expect(hex(copy.slice(5, 9))).toBe('00 30 00 02');
+    expect(hex(copy.slice(-6))).toBe('1b 4a 78 1f 11 50');
+  });
+});
+
 describe('knowing a pocket printer by its Bluetooth name', () => {
   it('recognises confirmed families', () => {
     expect(portablePrinterByName('XiangYinBao_X1_7B02')).toEqual({ language: 'deliframe', headDots: 384 });
     expect(portablePrinterByName('Q1A_SS_A21E')).toEqual({ language: 'deli', headDots: 96 });
     expect(portablePrinterByName('S2_1234')?.language).toBe('yxq');
-    expect(portablePrinterByName('S441')).toBeNull();
+    expect(portablePrinterByName('S441')).toEqual({ language: 'fangy', headDots: 384 });
+    expect(portablePrinterByName('Deli-ES441-A1B2')?.language).toBe('fangy');
     expect(portablePrinterByName('')).toBeNull();
   });
 
