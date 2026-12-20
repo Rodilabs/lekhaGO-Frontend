@@ -3,7 +3,8 @@
 // TSPL: each family has its own small language. Like the others, every label
 // is sent as one black-and-white picture.
 //
-// Sources: the open reverse-engineering notes for the Deli Q1A
+// Sources: the open reverse-engineering notes for the F2 Pro / FANGY apps
+// (kmakkar20213/f2print), the Deli Q1A
 // (cuicui-V5/deli-q1a-printer), the Deli XiangYinBao X1
 // (laishouchao/deli-xiangyinbao-x1-reverse) and the Marklife family
 // (thermal-label/marklife, tomLadder/thermoprint).
@@ -12,7 +13,7 @@
 // two ask a Bluetooth connection to send smaller packets more slowly: these
 // printers have tiny buffers and silently drop data that comes too fast.
 
-export const PORTABLE_LANGUAGES = ['deli', 'yxq', 'cpcl', 'deliframe', 'phomemo', 'yxq3', 'yxq5', 'yxq1', 'l11'];
+export const PORTABLE_LANGUAGES = ['fangy', 'deli', 'yxq', 'cpcl', 'deliframe', 'phomemo', 'yxq3', 'yxq5', 'yxq1', 'l11'];
 
 // Pocket printers take about 90-byte Bluetooth packets; bigger ones print nothing.
 const POCKET_PACKET = { packetBytes: 90, packetPauseMs: 20 };
@@ -434,11 +435,81 @@ export function phomemoPieces(items, { options }) {
   return pieces;
 }
 
+// ---------- Printy Bunny (FANGY: Deli S441, F2 Pro and other rebrands) ----------
+
+// Printers set up with FANGY's apps (Printy Bunny, FxPrint, sharpfox) only take
+// a label picture whose bytes have first been swapped through this fixed
+// table, then compressed with a 1 KB window. The same picture without the swap
+// prints stripes or nothing, and the printer answers "ER". Table and command
+// order from kmakkar20213/f2print, checked on a real F2 Pro.
+export const FANGY_TABLE = new Uint8Array([
+  0xc2, 0x4a, 0xdd, 0x80, 0x97, 0xf7, 0x0f, 0x88, 0x5b, 0x57, 0x37, 0xec, 0x4b, 0x86, 0x6d, 0x06,
+  0x3a, 0xfa, 0x18, 0x29, 0xbf, 0x28, 0x1e, 0x73, 0x12, 0xdb, 0x60, 0xb2, 0x51, 0x64, 0x16, 0xda,
+  0x7d, 0xfd, 0xad, 0x3d, 0x62, 0xfb, 0x6f, 0x70, 0x15, 0x13, 0x90, 0xf6, 0xa3, 0xcb, 0xa2, 0x9e,
+  0xee, 0x4c, 0x61, 0x59, 0xc8, 0x69, 0xa5, 0x0a, 0x8f, 0x96, 0x10, 0xc4, 0xd6, 0x23, 0xf2, 0x8c,
+  0xbd, 0xb6, 0x50, 0xe3, 0xe5, 0x7e, 0x76, 0xca, 0x79, 0xb5, 0x01, 0x0c, 0x31, 0xd1, 0x98, 0xd2,
+  0x42, 0x1c, 0xaa, 0xe4, 0x67, 0x5c, 0xe1, 0x09, 0xc5, 0x33, 0x7c, 0x08, 0x55, 0xc9, 0xe8, 0xac,
+  0x1a, 0x32, 0x24, 0x68, 0x1d, 0xd9, 0xd8, 0x54, 0x63, 0x35, 0xa8, 0x74, 0xab, 0x0e, 0xcf, 0x26,
+  0x27, 0xcc, 0xbb, 0x17, 0x6b, 0x87, 0x46, 0x8b, 0xc6, 0x48, 0xb4, 0xea, 0x5a, 0x20, 0x45, 0xe7,
+  0x03, 0xb3, 0xa9, 0xc3, 0xce, 0x8d, 0x0d, 0x75, 0x07, 0xfc, 0x9d, 0x77, 0x3f, 0x85, 0x91, 0x38,
+  0x2a, 0x8e, 0xe0, 0xc0, 0xfe, 0xed, 0x39, 0x04, 0x4e, 0xeb, 0xf3, 0xa7, 0xa6, 0x8a, 0x2f, 0xb0,
+  0xf1, 0xae, 0x2e, 0x2c, 0xd4, 0x36, 0x9c, 0x9b, 0x6a, 0x82, 0x52, 0x6c, 0x5f, 0x22, 0xa1, 0xe9,
+  0x9f, 0xef, 0x1b, 0x81, 0x7a, 0x49, 0x41, 0xb9, 0xff, 0xb7, 0xc1, 0x72, 0xf5, 0x40, 0xd7, 0x14,
+  0x93, 0xba, 0x00, 0x83, 0x3b, 0x58, 0x78, 0xd0, 0x34, 0x5d, 0x47, 0x2d, 0x71, 0xf4, 0x84, 0x6e,
+  0xc7, 0x4d, 0x4f, 0xe6, 0xa4, 0xf9, 0x3c, 0xbe, 0x66, 0x65, 0x1f, 0x19, 0xf8, 0x02, 0xdf, 0xde,
+  0x92, 0x56, 0xf0, 0x43, 0x53, 0x44, 0xd3, 0x7f, 0x5e, 0xaf, 0x7b, 0x99, 0x0b, 0x95, 0x30, 0xb1,
+  0xe2, 0xa0, 0x3e, 0x9a, 0xcd, 0xbc, 0x2b, 0x05, 0xdc, 0xd5, 0x11, 0x25, 0x89, 0x21, 0x94, 0xb8,
+]);
+
+/** Swaps every byte through FANGY_TABLE, then zlib with a 1 KB window. */
+export function fangyCompress(data) {
+  const swapped = new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i += 1) swapped[i] = FANGY_TABLE[data[i]];
+  return zlibSmallWindow(swapped);
+}
+
+const FANGY_DENSITY = { light: 0, normal: 1, dark: 2 };
+// Always sent last, even after a failed send: a job left open makes the printer stop listening.
+export const FANGY_STOP = bytes(0x10, 0xff, 0xf1, 0x45);
+
+/**
+ * Wake (on its own, then a pause), density, start job, paper type, then each
+ * label as "align, 1F 10 picture, feed, align", then stop job. Labels with
+ * gaps feed to the next gap; a continuous roll feeds 120 dots.
+ */
+export function fangyPieces(items, { options }) {
+  const gap = options.gapMm > 0;
+  const pieces = [
+    { bytes: new Uint8Array(12), pauseMs: 300, ...POCKET_PACKET },
+    { bytes: bytes(0x10, 0xff, 0x10, 0x00, FANGY_DENSITY[options.darkness] ?? 1), pauseMs: 300, ...POCKET_PACKET },
+    { bytes: bytes(0x10, 0xff, 0xf1, 0x01, 0x1f, 0x80, 0x01, 0x10), pauseMs: 100, ...POCKET_PACKET },
+  ];
+  items.forEach(({ dots, count }) => {
+    const packed = fangyCompress(dots.black);
+    const length = packed.length;
+    const label = joinBytes([
+      bytes(0x1f, 0x11, 0x51),
+      bytes(0x1f, 0x10, ...be16(dots.rowBytes), ...be16(dots.height),
+        (length >>> 24) & 0xff, (length >>> 16) & 0xff, (length >>> 8) & 0xff, length & 0xff),
+      packed,
+      gap ? bytes(0x1d, 0x0c) : bytes(0x1b, 0x4a, 0x78),
+      bytes(0x1f, 0x11, 0x50),
+    ]);
+    for (let copy = 0; copy < count; copy += 1) {
+      pieces.push({ bytes: label, pauseMs: printPause(dots), ...POCKET_PACKET });
+    }
+  });
+  pieces.push({ bytes: FANGY_STOP, pauseMs: 0, always: true, ...POCKET_PACKET });
+  return pieces;
+}
+
 // ---------- Which pocket printer is which ----------
 
 // Bluetooth names, as the printers advertise them. Only families someone has
 // confirmed on a real printer are listed; others are found with the test label.
 const NAME_RULES = [
+  // Deli S441 / ES441: set up with Printy Bunny, a FANGY app.
+  { pattern: /E?S441/i, language: 'fangy', headDots: 384 },
   { pattern: /^XiangYinBao/i, language: 'deliframe', headDots: 384 },
   { pattern: /^Q1A/i, language: 'deli', headDots: 96 },
   { pattern: /^(S2|JAMMUK_S2|ETZ0535|M50_BY_S2)(\b|_|$)/i, language: 'yxq', headDots: 384 },
@@ -454,12 +525,13 @@ export function portablePrinterByName(name) {
 }
 
 /** Head width these languages need when the printer did not tell us. */
-export const PORTABLE_HEAD_DOTS = { deliframe: 384, yxq: 384, yxq3: 384 };
+export const PORTABLE_HEAD_DOTS = { fangy: 384, deliframe: 384, yxq: 384, yxq3: 384 };
 
 // Languages only spoken by 2-inch-or-narrower pocket printers.
-export const POCKET_ONLY_LANGUAGES = ['deli', 'yxq', 'yxq3', 'yxq1', 'l11', 'deliframe'];
+export const POCKET_ONLY_LANGUAGES = ['fangy', 'deli', 'yxq', 'yxq3', 'yxq1', 'l11', 'deliframe'];
 
 export function buildPortablePieces(language, items, context) {
+  if (language === 'fangy') return fangyPieces(items, context);
   if (language === 'deli') return deliPieces(items, context);
   if (MARKLIFE_VARIANTS[language]) return marklifePieces(MARKLIFE_VARIANTS[language], items, context);
   if (language === 'cpcl') return cpclPieces(items, context);
