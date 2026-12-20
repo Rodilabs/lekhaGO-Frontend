@@ -215,6 +215,7 @@ function PrinterDetails({ printer, failedDetails, t }) {
             </select>
           </label>
         ) : null}
+        {details.services ? (
         <div>
           <p className="font-semibold text-secondary-600 dark:text-slate-300">{t('barcode.labels.printer.details.services')}</p>
           {details.services?.length ? (
@@ -234,6 +235,7 @@ function PrinterDetails({ printer, failedDetails, t }) {
             <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.details.noServices')}</p>
           )}
         </div>
+        ) : null}
         <div>
           <p className="font-semibold text-secondary-600 dark:text-slate-300">{t('barcode.labels.printer.details.replies')}</p>
           {details.replies?.length ? (
@@ -977,6 +979,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                   ) : null}
                 </div>
                 <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.connectHint')}</p>
+                {support.serial ? <p className="mt-1 text-xs text-secondary-500">{t('barcode.labels.printer.serialHint')}</p> : null}
                 {failedDetails ? <PrinterDetails failedDetails={failedDetails} t={t} /> : null}
               </>
             ) : (
