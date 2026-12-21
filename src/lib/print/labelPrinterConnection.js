@@ -16,6 +16,7 @@ import {
   lpapiQuery,
   parseLpapiReplies,
 } from './labelPrinterCommands.js';
+import { sendJiaziJob } from './jiaziPrinterSend.js';
 
 const SAVED_KEY = 'mms_label_printer';
 
@@ -628,6 +629,8 @@ export async function forgetLabelPrinter(connection) {
 export async function sendToLabelPrinter(connection, job, { onProgress, prepare = false } = {}) {
   if (!connection) throw printerError('notConnected');
   const pieces = job instanceof Uint8Array ? [{ bytes: job, pauseMs: 0 }] : job;
+  // Deli S441 / Printy Bunny printers need a handshake and send only while they have room.
+  if (pieces.some((piece) => piece.protocol === 'jiazi')) return sendJiaziJob(connection, pieces, { onProgress });
   const writePiece = ({ bytes, packetBytes, packetPauseMs }) => (packetBytes || packetPauseMs
     ? connection.write(bytes, { packetBytes, packetPauseMs })
     : connection.write(bytes));

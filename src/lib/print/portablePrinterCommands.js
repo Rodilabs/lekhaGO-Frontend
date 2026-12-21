@@ -13,7 +13,9 @@
 // two ask a Bluetooth connection to send smaller packets more slowly: these
 // printers have tiny buffers and silently drop data that comes too fast.
 
-export const PORTABLE_LANGUAGES = ['fangy', 'deli', 'yxq', 'cpcl', 'deliframe', 'phomemo', 'yxq3', 'yxq5', 'yxq1', 'l11'];
+import { JIAZI_HEAD_DOTS, jiaziFeedPieces, jiaziPieces } from './jiaziPrinterCommands.js';
+
+export const PORTABLE_LANGUAGES = ['jiazi', 'fangy', 'deli', 'yxq', 'cpcl', 'deliframe', 'phomemo', 'yxq3', 'yxq5', 'yxq1', 'l11'];
 
 // Pocket printers take about 90-byte Bluetooth packets; bigger ones print nothing.
 const POCKET_PACKET = { packetBytes: 90, packetPauseMs: 20 };
@@ -508,8 +510,9 @@ export function fangyPieces(items, { options }) {
 // Bluetooth names, as the printers advertise them. Only families someone has
 // confirmed on a real printer are listed; others are found with the test label.
 const NAME_RULES = [
-  // Deli S441 / ES441: set up with Printy Bunny, a FANGY app.
-  { pattern: /E?S441/i, language: 'fangy', headDots: 384 },
+  // Deli S441 / ES441 ("Ethereal") and AZ5004: Printy Bunny drives these with
+  // the CPrinterSdk kit (handshake, framed commands), read from the app itself.
+  { pattern: /E?S441|AZ5004/i, language: 'jiazi', headDots: JIAZI_HEAD_DOTS },
   { pattern: /^XiangYinBao/i, language: 'deliframe', headDots: 384 },
   { pattern: /^Q1A/i, language: 'deli', headDots: 96 },
   { pattern: /^(S2|JAMMUK_S2|ETZ0535|M50_BY_S2)(\b|_|$)/i, language: 'yxq', headDots: 384 },
@@ -525,12 +528,13 @@ export function portablePrinterByName(name) {
 }
 
 /** Head width these languages need when the printer did not tell us. */
-export const PORTABLE_HEAD_DOTS = { fangy: 384, deliframe: 384, yxq: 384, yxq3: 384 };
+export const PORTABLE_HEAD_DOTS = { jiazi: JIAZI_HEAD_DOTS, fangy: 384, deliframe: 384, yxq: 384, yxq3: 384 };
 
 // Languages only spoken by 2-inch-or-narrower pocket printers.
-export const POCKET_ONLY_LANGUAGES = ['fangy', 'deli', 'yxq', 'yxq3', 'yxq1', 'l11', 'deliframe'];
+export const POCKET_ONLY_LANGUAGES = ['jiazi', 'fangy', 'deli', 'yxq', 'yxq3', 'yxq1', 'l11', 'deliframe'];
 
 export function buildPortablePieces(language, items, context) {
+  if (language === 'jiazi') return jiaziPieces(items, context);
   if (language === 'fangy') return fangyPieces(items, context);
   if (language === 'deli') return deliPieces(items, context);
   if (MARKLIFE_VARIANTS[language]) return marklifePieces(MARKLIFE_VARIANTS[language], items, context);
@@ -548,6 +552,12 @@ export function buildPortablePieces(language, items, context) {
  * shows the channel works and which language to pick. No labels are used.
  */
 export const FEED_TESTS = [
+  {
+    // Deli S441 / Printy Bunny: handshake, then "feed 80 dots".
+    id: 'jiazi',
+    language: 'jiazi',
+    pieces: jiaziFeedPieces(),
+  },
   {
     id: 'fangy',
     language: 'fangy',

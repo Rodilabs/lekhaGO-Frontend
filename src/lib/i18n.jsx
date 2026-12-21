@@ -2381,6 +2381,10 @@ const dictionaries = {
           serial: 'Paired Bluetooth / COM',
           serialHint: 'Pocket printers set up with the Printy Bunny app (Deli S441) may not show under Connect Bluetooth. Pair the printer in the computer\'s Bluetooth settings first, then press Paired Bluetooth / COM and pick it.',
           connectHint: 'Turn the printer on and close its phone app first: it talks to one device at a time. Connect once, then Print sends labels straight to it.',
+          s441: {
+            connect: 'Connect Deli S441 / Printy Bunny printer',
+            hint: 'First pair the printer in this computer\'s Bluetooth settings (PIN 0000 or 1234 if asked) and turn off Bluetooth on the phone that runs Printy Bunny. Then press this and pick the S441 from the list.',
+          },
           connectMain: {
             bluetooth: 'Connect printer (Bluetooth)',
             usb: 'Connect USB printer',
@@ -2415,7 +2419,8 @@ const dictionaries = {
             zpl: 'ZPL (Zebra)',
             escpos: 'ESC/POS',
             lpapi: 'DeTong (LD0801, P1)',
-            fangy: 'Printy Bunny app printers (Deli S441, F2 Pro)',
+            jiazi: 'Deli S441 / Printy Bunny (Ethereal, AZ5004)',
+            fangy: 'FANGY app printers (F2 Pro, sharpfox)',
             deli: 'Deli pocket (Q1A, LuckPrinter, Marklife P15)',
             yxq: 'Marklife / Deli 2-inch (S2, M50, Jammuk)',
             cpcl: 'CPCL (HPRT, Zicox mobile printers)',
@@ -2450,7 +2455,8 @@ const dictionaries = {
             title: 'Paper feed test',
             hint: 'Press one button at a time and watch the printer. Each only moves the paper a little. The one that moves it shows which printer language to use.',
             tests: {
-              fangy: 'Printy Bunny',
+              jiazi: 'Deli S441',
+              fangy: 'FANGY (F2 Pro)',
               marklife: 'Marklife / Deli',
               escpos: 'ESC/POS',
               gap: 'Next label',
@@ -5467,6 +5473,10 @@ const dictionaries = {
           serial: 'जोडिएको ब्लुटुथ / COM',
           serialHint: 'Printy Bunny एपबाट चलाइने पकेट प्रिन्टर (Deli S441) Connect Bluetooth मा नदेखिन सक्छ। पहिले कम्प्युटरको ब्लुटुथ सेटिङमा प्रिन्टर जोड्नुहोस्, अनि जोडिएको ब्लुटुथ / COM थिचेर छान्नुहोस्।',
           connectHint: 'पहिले प्रिन्टर खोल्नुहोस् र यसको फोन एप बन्द गर्नुहोस्: यो एक पटकमा एउटै उपकरणसँग जोडिन्छ। एक पटक जोडेपछि प्रिन्ट थिच्दा लेबल सिधै जान्छ।',
+          s441: {
+            connect: 'Deli S441 / Printy Bunny प्रिन्टर जोड्नुहोस्',
+            hint: 'पहिले यो कम्प्युटरको ब्लुटुथ सेटिङमा प्रिन्टर जोड्नुहोस् (PIN सोधे 0000 वा 1234) र Printy Bunny चलाउने फोनको ब्लुटुथ बन्द गर्नुहोस्। अनि यो थिचेर सूचीबाट S441 छान्नुहोस्।',
+          },
           connectMain: {
             bluetooth: 'प्रिन्टर जोड्नुहोस् (ब्लुटुथ)',
             usb: 'USB प्रिन्टर जोड्नुहोस्',
@@ -5501,7 +5511,8 @@ const dictionaries = {
             zpl: 'ZPL (Zebra)',
             escpos: 'ESC/POS',
             lpapi: 'DeTong (LD0801, P1)',
-            fangy: 'Printy Bunny एपका प्रिन्टर (Deli S441, F2 Pro)',
+            jiazi: 'Deli S441 / Printy Bunny (Ethereal, AZ5004)',
+            fangy: 'FANGY एपका प्रिन्टर (F2 Pro, sharpfox)',
             deli: 'Deli पकेट (Q1A, LuckPrinter, Marklife P15)',
             yxq: 'Marklife / Deli २ इन्च (S2, M50, Jammuk)',
             cpcl: 'CPCL (HPRT, Zicox मोबाइल प्रिन्टर)',
@@ -5536,7 +5547,8 @@ const dictionaries = {
             title: 'कागज सार्ने परीक्षण',
             hint: 'एक पटकमा एउटा बटन थिच्नुहोस् र प्रिन्टर हेर्नुहोस्। हरेकले कागज अलिकति मात्र सार्छ। जुनले कागज सार्छ, त्यसले कुन प्रिन्टर भाषा प्रयोग गर्ने देखाउँछ।',
             tests: {
-              fangy: 'Printy Bunny',
+              jiazi: 'Deli S441',
+              fangy: 'FANGY (F2 Pro)',
               marklife: 'Marklife / Deli',
               escpos: 'ESC/POS',
               gap: 'अर्को लेबल',

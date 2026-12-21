@@ -23,7 +23,7 @@ export const PRINTER_LANGUAGES = ['tspl', 'zpl', 'escpos', 'lpapi', ...PORTABLE_
 // Order the test label tries them in: pocket-printer languages first, as those
 // are the printers that most often arrive without a working setup.
 export const LANGUAGE_TRY_ORDER = [
-  'fangy', 'yxq', 'yxq3', 'deli', 'l11', 'yxq1', 'yxq5', 'phomemo', 'escpos', 'cpcl', 'tspl', 'deliframe', 'zpl', 'lpapi',
+  'jiazi', 'fangy', 'yxq', 'yxq3', 'deli', 'l11', 'yxq1', 'yxq5', 'phomemo', 'escpos', 'cpcl', 'tspl', 'deliframe', 'zpl', 'lpapi',
 ];
 export const LABEL_GAPS_MM = [0, 2, 3];
 export const PRINT_DARKNESS = { light: 6, normal: 10, dark: 14 };

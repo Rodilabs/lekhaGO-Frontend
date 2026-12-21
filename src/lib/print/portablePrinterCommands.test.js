@@ -234,8 +234,9 @@ describe('knowing a pocket printer by its Bluetooth name', () => {
     expect(portablePrinterByName('XiangYinBao_X1_7B02')).toEqual({ language: 'deliframe', headDots: 384 });
     expect(portablePrinterByName('Q1A_SS_A21E')).toEqual({ language: 'deli', headDots: 96 });
     expect(portablePrinterByName('S2_1234')?.language).toBe('yxq');
-    expect(portablePrinterByName('S441')).toEqual({ language: 'fangy', headDots: 384 });
-    expect(portablePrinterByName('Deli-ES441-A1B2')?.language).toBe('fangy');
+    expect(portablePrinterByName('S441')).toEqual({ language: 'jiazi', headDots: 384 });
+    expect(portablePrinterByName('Deli-ES441-A1B2')?.language).toBe('jiazi');
+    expect(portablePrinterByName('AZ5004_1A2B')?.language).toBe('jiazi');
     expect(portablePrinterByName('')).toBeNull();
   });
 
