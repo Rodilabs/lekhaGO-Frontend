@@ -57,6 +57,8 @@ import {
   reconnectLabelPrinter,
   sendToLabelPrinter,
 } from '@/lib/print/labelPrinterConnection';
+import { FEED_TESTS } from '@/lib/print/portablePrinterCommands';
+import { probePrinter } from '@/lib/print/printerProbe';
 
 // Rows drawn at once; search narrows the rest. Selection still covers all.
 const VISIBLE_ROWS = 150;
@@ -65,6 +67,8 @@ const PRINTER_OPTIONS_KEY = 'mms_label_printer_options';
 
 // The printer stays connected while the app is open, so the next print is one tap.
 let sharedPrinter = null;
+// What asking the connected printer found, kept with it while the app is open.
+let sharedDetection = null;
 
 function readPrinterOptions() {
   try {
@@ -158,9 +162,9 @@ function LabelPreview({ product, settings, money, t }) {
  * stock, or a set number. Prints on a label printer roll or an A4 sheet; the
  * print window can also save the labels as a PDF.
  */
-// What a Bluetooth printer is and what it said back, so a printer that
-// prints nothing can be identified. Copy sends it all as text.
-function PrinterDetails({ printer, failedDetails, t }) {
+// What a printer is and what it said back, so a printer that prints nothing
+// can be identified. Copy sends it all as text, with what auto-detect found.
+function PrinterDetails({ printer, failedDetails, detection, t, open = false }) {
   const [, setTick] = useState(0);
   const [copied, setCopied] = useState(false);
   useEffect(() => (printer?.onReply ? printer.onReply(() => setTick((value) => value + 1)) : undefined), [printer]);
@@ -168,7 +172,7 @@ function PrinterDetails({ printer, failedDetails, t }) {
   if (!details) return null;
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(JSON.stringify(details, null, 2));
+      await navigator.clipboard.writeText(JSON.stringify({ ...details, detection: detection || null }, null, 2));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -177,12 +181,12 @@ function PrinterDetails({ printer, failedDetails, t }) {
   };
   const facts = [
     ['name', details.name],
-    ['model', details.model],
+    ['model', details.model || detection?.model],
     ['maker', details.maker],
     ['firmware', details.firmware || details.software],
   ].filter(([, value]) => value);
   return (
-    <details className="mt-2 text-xs" open={Boolean(failedDetails)}>
+    <details className="text-xs" open={open}>
       <summary className="cursor-pointer font-semibold text-secondary-600 dark:text-slate-300">
         {t('barcode.labels.printer.details.title')}
       </summary>
@@ -216,25 +220,25 @@ function PrinterDetails({ printer, failedDetails, t }) {
           </label>
         ) : null}
         {details.services ? (
-        <div>
-          <p className="font-semibold text-secondary-600 dark:text-slate-300">{t('barcode.labels.printer.details.services')}</p>
-          {details.services?.length ? (
-            <ul className="mt-1 space-y-1 font-mono text-[11px]">
-              {details.services.map((service) => (
-                <li key={service.uuid} className="break-all">
-                  {service.uuid}
-                  <ul className="pl-3 text-secondary-500">
-                    {service.characteristics.map((item) => (
-                      <li key={item.uuid}>{`${item.uuid} · ${item.flags.join(', ')}`}</li>
-                    ))}
-                  </ul>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.details.noServices')}</p>
-          )}
-        </div>
+          <div>
+            <p className="font-semibold text-secondary-600 dark:text-slate-300">{t('barcode.labels.printer.details.services')}</p>
+            {details.services.length ? (
+              <ul className="mt-1 space-y-1 font-mono text-[11px]">
+                {details.services.map((service) => (
+                  <li key={service.uuid} className="break-all">
+                    {service.uuid}
+                    <ul className="pl-3 text-secondary-500">
+                      {service.characteristics.map((item) => (
+                        <li key={item.uuid}>{`${item.uuid} · ${item.flags.join(', ')}`}</li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.details.noServices')}</p>
+            )}
+          </div>
         ) : null}
         <div>
           <p className="font-semibold text-secondary-600 dark:text-slate-300">{t('barcode.labels.printer.details.replies')}</p>
@@ -253,6 +257,54 @@ function PrinterDetails({ printer, failedDetails, t }) {
         </button>
       </div>
     </details>
+  );
+}
+
+// Tiny jobs that only move the paper, one per printer family. The one that
+// moves it shows which language the printer speaks, without using labels.
+function FeedTest({ printer, language, onPickLanguage, t }) {
+  const [feed, setFeed] = useState(null);
+  const sendFeedTest = async (test) => {
+    setFeed({ id: test.id, sending: true });
+    try {
+      await sendToLabelPrinter(printer, test.pieces);
+      setFeed({ id: test.id, sending: false });
+    } catch {
+      setFeed({ id: test.id, sending: false, failed: true });
+    }
+  };
+  const feedTest = FEED_TESTS.find((test) => test.id === feed?.id);
+  return (
+    <div className="text-xs">
+      <p className="font-semibold text-ink dark:text-slate-100">{t('barcode.labels.printer.feedTest.title')}</p>
+      <p className="mt-0.5 text-secondary-500">{t('barcode.labels.printer.feedTest.hint')}</p>
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {FEED_TESTS.map((test) => (
+          <button
+            key={test.id}
+            type="button"
+            className="btn-secondary h-8 gap-1 px-2.5 text-xs"
+            disabled={Boolean(feed?.sending)}
+            onClick={() => sendFeedTest(test)}
+          >
+            {feed?.sending && feed.id === test.id ? <Loader2 size={13} className="animate-spin" /> : null}
+            {t(`barcode.labels.printer.feedTest.tests.${test.id}`)}
+          </button>
+        ))}
+      </div>
+      {feedTest && !feed.sending ? (
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <span className="text-secondary-600 dark:text-slate-300">
+            {feed.failed ? t('barcode.labels.printer.feedTest.failed') : t('barcode.labels.printer.feedTest.moved')}
+          </span>
+          {!feed.failed && language !== feedTest.language ? (
+            <button type="button" className="btn-primary h-8 px-3 text-xs" onClick={() => onPickLanguage(feedTest.language)}>
+              {t('barcode.labels.printer.feedTest.use', { language: t(`barcode.labels.printer.languages.${feedTest.language}`) })}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -276,13 +328,23 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
   const [printerBusy, setPrinterBusy] = useState('');
   const [sentMessage, setSentMessage] = useState('');
   const [sendProgress, setSendProgress] = useState(null);
+  const [detection, setDetectionState] = useState(() => sharedDetection);
+  const setDetection = (value) => {
+    sharedDetection = value;
+    setDetectionState(value);
+  };
   const support = useMemo(() => printerSupport(), []);
   const canConnect = support.usb || support.bluetooth || support.serial;
+  // One main way to connect (Bluetooth, which pocket printers use), the rest as small links.
+  const connectTypes = ['bluetooth', 'usb', 'serial'].filter((type) => support[type]);
+  const mainConnect = connectTypes[0];
+  const otherConnects = connectTypes.slice(1);
   const updateSettings = (patch) => setSettings((previous) => normalizeLabelSettings({ ...previous, ...patch }));
   const updatePrinterOptions = (patch) => setPrinterOptions((previous) => normalizePrinterOptions({ ...previous, ...patch }));
   const setActivePrinter = (connection) => {
     sharedPrinter = connection;
     setPrinter(connection);
+    if (!connection) setDetection(null);
     // Some printers only understand one language (DeTong's LD0801 speaks its own LPAPI).
     const language = languageForPrinter(connection?.info);
     if (language) updatePrinterOptions({ language });
@@ -434,8 +496,25 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
     setPrinterBusy(type);
     try {
       await sharedPrinter?.close?.();
+      setDetection(null);
       const connection = await connectLabelPrinter(type);
-      if (connection) setActivePrinter(connection);
+      if (connection) {
+        setActivePrinter(connection);
+        // Every printer that can answer is asked what it is. One the app
+        // does not know by name or maker gets its language from the answer.
+        if (connection.onReply) {
+          const knownLanguage = languageForPrinter(connection.info);
+          setDetection({ state: 'checking' });
+          const found = await probePrinter(connection);
+          if (sharedPrinter !== connection) return;
+          if (found.answered) {
+            if (!knownLanguage) updatePrinterOptions({ language: found.language });
+            setDetection({ state: 'found', ...found });
+          } else {
+            setDetection({ state: 'silent', ...found });
+          }
+        }
+      }
     } catch (error) {
       setActionError(printerErrorText(error));
       if (error?.details) setFailedDetails(error.details);
@@ -502,6 +581,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
   const handleDisconnect = async () => {
     setFinder(null);
     setSentMessage('');
+    setDetection(null);
     const connection = sharedPrinter;
     setActivePrinter(null);
     await forgetLabelPrinter(connection);
@@ -637,7 +717,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
           type="button"
           className="btn-primary col-span-2 gap-2"
           onClick={handlePrint}
-          disabled={!totalLabels || tooMany || Boolean(busy) || Boolean(printerBusy)}
+          disabled={!totalLabels || tooMany || Boolean(busy) || Boolean(printerBusy) || detection?.state === 'checking'}
           title={printer && isRoll ? t('barcode.labels.printer.printTo', { name: printer.name }) : undefined}
         >
           {printerBusy === 'print' ? <Loader2 size={16} className="animate-spin" /> : <Printer size={16} />}
@@ -791,7 +871,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
           ) : null}
         </div>
 
-        {/* Printer, size, look and preview */}
+        {/* Printer, then the label: size, preview and, folded away, the finer options */}
         <div className="space-y-4">
           <div className="rounded-2xl border border-secondary-200/80 p-3 dark:border-slate-800">
             <p className="label">{t('barcode.labels.printer.title')}</p>
@@ -799,37 +879,78 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
               <>
                 <div className="mt-2 flex items-center gap-2">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
-                  <p className="min-w-0 flex-1 truncate text-sm font-semibold text-ink dark:text-slate-100">{printer.name}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-ink dark:text-slate-100">{printer.name}</p>
+                    <p className="text-xs text-secondary-500">
+                      {detection?.state === 'checking'
+                        ? t('barcode.labels.printer.detect.checking')
+                        : t('barcode.labels.printer.detect.using', {
+                          language: t(`barcode.labels.printer.languages.${printerOptions.language}`).split(' (')[0],
+                        })}
+                    </p>
+                  </div>
+                  {detection?.state === 'checking' ? <Loader2 size={15} className="shrink-0 animate-spin text-secondary-400" /> : null}
                   <button type="button" className="btn-ghost h-8 gap-1.5 px-2 text-xs" onClick={handleDisconnect}>
                     <Unplug size={14} />
                     {t('barcode.labels.printer.disconnect')}
                   </button>
                 </div>
-                <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.connectedHint')}</p>
-                {isRoll ? (
-                  <div className="mt-2">
-                    {!finder ? (
-                      <>
-                        <button
-                          type="button"
-                          className="btn-ghost h-8 px-2 text-xs"
-                          onClick={() => sendTestLabel(0)}
-                          disabled={Boolean(printerBusy)}
-                        >
-                          {t('barcode.labels.printer.finder.start')}
-                        </button>
-                        <p className="mt-1 text-xs text-secondary-500">{t('barcode.labels.printer.finder.hint')}</p>
-                      </>
-                    ) : finder.none ? (
-                      <div className="rounded-xl bg-mist/70 p-2.5 text-xs dark:bg-slate-900/50">
-                        <p className="text-secondary-700 dark:text-slate-200">{t('barcode.labels.printer.finder.none')}</p>
-                        <button type="button" className="btn-ghost mt-1 h-8 px-2 text-xs" onClick={() => setFinder(null)}>
-                          {t('barcode.labels.printer.finder.stop')}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-mist/70 p-2.5 text-xs dark:bg-slate-900/50">
-                        {finder.sending ? (
+                {detection?.state === 'found' ? (
+                  <p className="mt-2 flex items-start gap-1.5 text-xs text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+                    {detection.model
+                      ? t('barcode.labels.printer.detect.foundModel', { model: detection.model })
+                      : t('barcode.labels.printer.detect.found')}
+                  </p>
+                ) : null}
+                {detection?.state === 'silent' ? (
+                  <p className="mt-2 flex items-start gap-1.5 rounded-xl bg-amber-50 px-2.5 py-2 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                    {t(printer.type === 'serial' ? 'barcode.labels.printer.detect.silentSerial' : 'barcode.labels.printer.detect.silent')}
+                  </p>
+                ) : null}
+                {!isRoll ? <p className="mt-2 text-xs text-secondary-500">{t('barcode.labels.printer.sheetHint')}</p> : null}
+
+                {/* Everything for a printer that is not printing, out of the way until needed */}
+                <details className="mt-2" open={detection?.state === 'silent'}>
+                  <summary className="cursor-pointer text-xs font-semibold text-primary">{t('barcode.labels.printer.trouble')}</summary>
+                  <div className="mt-2 space-y-3 rounded-xl bg-mist/70 p-2.5 dark:bg-slate-900/50">
+                    <ol className="list-decimal space-y-1 pl-4 text-xs text-secondary-600 dark:text-slate-300">
+                      <li>{t('barcode.labels.printer.troubleSteps.app')}</li>
+                      <li>{t('barcode.labels.printer.troubleSteps.feed')}</li>
+                      <li>{t('barcode.labels.printer.troubleSteps.copy')}</li>
+                    </ol>
+                    <FeedTest
+                      printer={printer}
+                      t={t}
+                      language={printerOptions.language}
+                      onPickLanguage={(language) => {
+                        updatePrinterOptions({ language });
+                        setSentMessage(t('barcode.labels.printer.finder.found', { language: t(`barcode.labels.printer.languages.${language}`) }));
+                      }}
+                    />
+                    {isRoll ? (
+                      <div className="text-xs">
+                        {!finder ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn-secondary h-8 px-3 text-xs"
+                              onClick={() => sendTestLabel(0)}
+                              disabled={Boolean(printerBusy)}
+                            >
+                              {t('barcode.labels.printer.finder.start')}
+                            </button>
+                            <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.finder.hint')}</p>
+                          </>
+                        ) : finder.none ? (
+                          <div>
+                            <p className="text-secondary-700 dark:text-slate-200">{t('barcode.labels.printer.finder.none')}</p>
+                            <button type="button" className="btn-ghost mt-1 h-8 px-2 text-xs" onClick={() => setFinder(null)}>
+                              {t('barcode.labels.printer.finder.stop')}
+                            </button>
+                          </div>
+                        ) : finder.sending ? (
                           <p className="flex items-center gap-1.5 text-secondary-700 dark:text-slate-200">
                             <Loader2 size={14} className="animate-spin" />
                             {t('barcode.labels.printer.finder.sending', {
@@ -847,7 +968,6 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                                 total: LANGUAGE_TRY_ORDER.length,
                               })}
                             </p>
-                            <p className="mt-1 text-secondary-500">{t('barcode.labels.printer.finder.note')}</p>
                             <div className="mt-2 flex flex-wrap gap-2">
                               <button type="button" className="btn-primary h-8 gap-1.5 px-3 text-xs" onClick={handleFinderFound}>
                                 <CheckCircle2 size={14} />
@@ -863,131 +983,145 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                           </>
                         )}
                       </div>
-                    )}
-                  </div>
-                ) : null}
-                <PrinterDetails printer={printer} t={t} />
-                {printer.check ? (
-                  <div className="mt-2">
-                    <button
-                      type="button"
-                      className="btn-ghost h-8 px-2 text-xs"
-                      onClick={handleCheckPrinter}
-                      disabled={Boolean(printerBusy)}
-                    >
-                      {printerBusy === 'check' ? t('barcode.labels.printer.checking') : t('barcode.labels.printer.check')}
-                    </button>
-                    {printerReport ? (
-                      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-xl bg-mist/70 p-2.5 text-xs dark:bg-slate-900/50">
-                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.status')}</dt>
-                        <dd className={`font-semibold ${printerReport.status?.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
-                          {printerReport.status?.answered
-                            ? printerReport.status.ok
-                              ? t('barcode.labels.printer.report.ready', { code: printerReport.status.code })
-                              : printerErrorText({ code: printerReport.status.problem })
-                            : t('barcode.labels.printer.report.noAnswer')}
-                        </dd>
-                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.head')}</dt>
-                        <dd className="font-semibold">{printerReport.headDots ? `${printerReport.headDots} dots` : '—'}</dd>
-                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.dpi')}</dt>
-                        <dd className="font-semibold">{printerReport.dpi || '—'}</dd>
-                        <dt className="text-secondary-500">{t('barcode.labels.printer.report.version')}</dt>
-                        <dd className="font-semibold">{printerReport.version || '—'}</dd>
-                        <dt className="text-secondary-500">USB</dt>
-                        <dd className="font-mono">{[printer.info?.vendorId, printer.info?.productId].map((n) => Number(n || 0).toString(16).padStart(4, '0')).join(':')}</dd>
-                      </dl>
                     ) : null}
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="col-span-2 text-xs text-secondary-600 dark:text-slate-300">
+                        {t('barcode.labels.printer.language')}
+                        <select
+                          className="input mt-1 h-9"
+                          value={printerOptions.language}
+                          onChange={(event) => updatePrinterOptions({ language: event.target.value })}
+                        >
+                          {PRINTER_LANGUAGES.map((key) => (
+                            <option key={key} value={key}>{t(`barcode.labels.printer.languages.${key}`)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-xs text-secondary-600 dark:text-slate-300">
+                        {t('barcode.labels.printer.gap')}
+                        <select
+                          className="input mt-1 h-9"
+                          value={printerOptions.gapMm}
+                          onChange={(event) => updatePrinterOptions({ gapMm: Number(event.target.value) })}
+                        >
+                          {LABEL_GAPS_MM.map((gap) => (
+                            <option key={gap} value={gap}>{t(`barcode.labels.printer.gaps.${gap}`)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="text-xs text-secondary-600 dark:text-slate-300">
+                        {t('barcode.labels.printer.darkness')}
+                        <select
+                          className="input mt-1 h-9"
+                          value={printerOptions.darkness}
+                          onChange={(event) => updatePrinterOptions({ darkness: event.target.value })}
+                        >
+                          {Object.keys(PRINT_DARKNESS).map((key) => (
+                            <option key={key} value={key}>{t(`barcode.labels.printer.darknessLevels.${key}`)}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="col-span-2 flex items-center gap-2 text-xs text-secondary-600 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          className="rounded border-secondary-300 text-primary focus:ring-primary"
+                          checked={printerOptions.flip}
+                          onChange={(event) => updatePrinterOptions({ flip: event.target.checked })}
+                        />
+                        {t('barcode.labels.printer.flip')}
+                      </label>
+                    </div>
+                    {printer.check ? (
+                      <div>
+                        <button
+                          type="button"
+                          className="btn-ghost h-8 px-2 text-xs"
+                          onClick={handleCheckPrinter}
+                          disabled={Boolean(printerBusy)}
+                        >
+                          {printerBusy === 'check' ? t('barcode.labels.printer.checking') : t('barcode.labels.printer.check')}
+                        </button>
+                        {printerReport ? (
+                          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-xl bg-white/70 p-2.5 text-xs dark:bg-slate-950/40">
+                            <dt className="text-secondary-500">{t('barcode.labels.printer.report.status')}</dt>
+                            <dd className={`font-semibold ${printerReport.status?.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}`}>
+                              {printerReport.status?.answered
+                                ? printerReport.status.ok
+                                  ? t('barcode.labels.printer.report.ready', { code: printerReport.status.code })
+                                  : printerErrorText({ code: printerReport.status.problem })
+                                : t('barcode.labels.printer.report.noAnswer')}
+                            </dd>
+                            <dt className="text-secondary-500">{t('barcode.labels.printer.report.head')}</dt>
+                            <dd className="font-semibold">{printerReport.headDots ? `${printerReport.headDots} dots` : '—'}</dd>
+                            <dt className="text-secondary-500">{t('barcode.labels.printer.report.dpi')}</dt>
+                            <dd className="font-semibold">{printerReport.dpi || '—'}</dd>
+                            <dt className="text-secondary-500">{t('barcode.labels.printer.report.version')}</dt>
+                            <dd className="font-semibold">{printerReport.version || '—'}</dd>
+                            <dt className="text-secondary-500">USB</dt>
+                            <dd className="font-mono">{[printer.info?.vendorId, printer.info?.productId].map((n) => Number(n || 0).toString(16).padStart(4, '0')).join(':')}</dd>
+                          </dl>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    <PrinterDetails printer={printer} detection={detection} t={t} />
+                    <button type="button" className="btn-ghost h-8 gap-1.5 px-2 text-xs" onClick={handleWindowPrint} disabled={!totalLabels || tooMany}>
+                      <Printer size={14} />
+                      {t('barcode.labels.printer.useWindow')}
+                    </button>
                   </div>
-                ) : null}
-                <details className="mt-2 text-sm">
-                  <summary className="cursor-pointer text-xs font-semibold text-secondary-600 dark:text-slate-300">
-                    {t('barcode.labels.printer.settings')}
-                  </summary>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <label className="text-xs text-secondary-600 dark:text-slate-300">
-                      {t('barcode.labels.printer.language')}
-                      <select
-                        className="input mt-1 h-9"
-                        value={printerOptions.language}
-                        onChange={(event) => updatePrinterOptions({ language: event.target.value })}
-                      >
-                        {PRINTER_LANGUAGES.map((key) => (
-                          <option key={key} value={key}>{t(`barcode.labels.printer.languages.${key}`)}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="text-xs text-secondary-600 dark:text-slate-300">
-                      {t('barcode.labels.printer.gap')}
-                      <select
-                        className="input mt-1 h-9"
-                        value={printerOptions.gapMm}
-                        onChange={(event) => updatePrinterOptions({ gapMm: Number(event.target.value) })}
-                      >
-                        {LABEL_GAPS_MM.map((gap) => (
-                          <option key={gap} value={gap}>{t(`barcode.labels.printer.gaps.${gap}`)}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="text-xs text-secondary-600 dark:text-slate-300">
-                      {t('barcode.labels.printer.darkness')}
-                      <select
-                        className="input mt-1 h-9"
-                        value={printerOptions.darkness}
-                        onChange={(event) => updatePrinterOptions({ darkness: event.target.value })}
-                      >
-                        {Object.keys(PRINT_DARKNESS).map((key) => (
-                          <option key={key} value={key}>{t(`barcode.labels.printer.darknessLevels.${key}`)}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex items-end gap-2 pb-2 text-xs text-secondary-600 dark:text-slate-300">
-                      <input
-                        type="checkbox"
-                        className="rounded border-secondary-300 text-primary focus:ring-primary"
-                        checked={printerOptions.flip}
-                        onChange={(event) => updatePrinterOptions({ flip: event.target.checked })}
-                      />
-                      {t('barcode.labels.printer.flip')}
-                    </label>
-                  </div>
-                  <button type="button" className="btn-ghost mt-1 h-8 gap-1.5 px-2 text-xs" onClick={handleWindowPrint} disabled={!totalLabels || tooMany}>
-                    <Printer size={14} />
-                    {t('barcode.labels.printer.useWindow')}
-                  </button>
                 </details>
               </>
             ) : canConnect ? (
               <>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {support.usb ? (
-                    <button type="button" className="btn-secondary h-9 gap-1.5 px-3 text-sm" onClick={() => handleConnect('usb')} disabled={Boolean(printerBusy)}>
-                      {printerBusy === 'usb' ? <Loader2 size={15} className="animate-spin" /> : <Usb size={15} />}
-                      {t('barcode.labels.printer.usb')}
-                    </button>
-                  ) : null}
-                  {support.bluetooth ? (
-                    <button type="button" className="btn-secondary h-9 gap-1.5 px-3 text-sm" onClick={() => handleConnect('bluetooth')} disabled={Boolean(printerBusy)}>
-                      {printerBusy === 'bluetooth' ? <Loader2 size={15} className="animate-spin" /> : <Bluetooth size={15} />}
-                      {t('barcode.labels.printer.bluetooth')}
-                    </button>
-                  ) : null}
-                  {support.serial ? (
-                    <button type="button" className="btn-ghost h-9 gap-1.5 px-3 text-sm" onClick={() => handleConnect('serial')} disabled={Boolean(printerBusy)}>
-                      {printerBusy === 'serial' ? <Loader2 size={15} className="animate-spin" /> : <Cable size={15} />}
-                      {t('barcode.labels.printer.serial')}
-                    </button>
-                  ) : null}
-                </div>
+                <button
+                  type="button"
+                  className="btn-primary mt-2 h-10 w-full gap-2 text-sm"
+                  onClick={() => handleConnect(mainConnect)}
+                  disabled={Boolean(printerBusy)}
+                >
+                  {printerBusy === mainConnect ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : mainConnect === 'bluetooth' ? (
+                    <Bluetooth size={16} />
+                  ) : mainConnect === 'usb' ? (
+                    <Usb size={16} />
+                  ) : (
+                    <Cable size={16} />
+                  )}
+                  {t(`barcode.labels.printer.connectMain.${mainConnect}`)}
+                </button>
                 <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.connectHint')}</p>
-                {support.serial ? <p className="mt-1 text-xs text-secondary-500">{t('barcode.labels.printer.serialHint')}</p> : null}
-                {failedDetails ? <PrinterDetails failedDetails={failedDetails} t={t} /> : null}
+                {otherConnects.length ? (
+                  <p className="mt-1.5 flex flex-wrap items-center gap-x-1 text-xs text-secondary-500">
+                    {t('barcode.labels.printer.otherWays')}
+                    {otherConnects.map((type, index) => (
+                      <Fragment key={type}>
+                        {index ? <span aria-hidden="true">·</span> : null}
+                        <button
+                          type="button"
+                          className="font-semibold text-primary hover:underline disabled:opacity-50"
+                          onClick={() => handleConnect(type)}
+                          disabled={Boolean(printerBusy)}
+                        >
+                          {printerBusy === type ? <Loader2 size={12} className="mr-1 inline animate-spin" /> : null}
+                          {t(`barcode.labels.printer.${type}`)}
+                        </button>
+                      </Fragment>
+                    ))}
+                  </p>
+                ) : null}
+                {failedDetails ? (
+                  <div className="mt-2">
+                    <PrinterDetails failedDetails={failedDetails} t={t} open />
+                  </div>
+                ) : null}
               </>
             ) : (
               <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.printer.unsupported')}</p>
             )}
           </div>
 
-          <div>
+          <div className="rounded-2xl border border-secondary-200/80 p-3 dark:border-slate-800">
             <label className="label" htmlFor="barcode-label-layout">{t('barcode.labels.size')}</label>
             <select
               id="barcode-label-layout"
@@ -1026,98 +1160,91 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                 <span className="text-sm text-secondary-500">mm</span>
               </div>
             ) : null}
-            {isRoll ? (
-              <p className="mt-1.5 text-xs text-secondary-500">{t('barcode.labels.sizeHint')}</p>
-            ) : null}
-          </div>
 
-          {isRoll ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="label" htmlFor="barcode-label-dpi">{t('barcode.labels.dpi')}</label>
-                <select
-                  id="barcode-label-dpi"
-                  className="input mt-1"
-                  value={settings.dpi}
-                  onChange={(event) => updateSettings({ dpi: Number(event.target.value) })}
-                >
-                  {PRINTER_DPIS.map((dpi) => (
-                    <option key={dpi} value={dpi}>{t(`barcode.labels.dpiOptions.${dpi}`)}</option>
-                  ))}
-                </select>
+            <div className="mt-3 rounded-xl bg-mist/70 p-3 dark:bg-slate-900/50">
+              <LabelPreview product={previewProduct} settings={settings} money={money} t={t} />
+            </div>
+
+            <details className="mt-3">
+              <summary className="cursor-pointer text-xs font-semibold text-secondary-600 dark:text-slate-300">
+                {t('barcode.labels.moreOptions')}
+              </summary>
+              <div className="mt-3 space-y-3">
+                {isRoll ? (
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="label" htmlFor="barcode-label-dpi">{t('barcode.labels.dpi')}</label>
+                      <select
+                        id="barcode-label-dpi"
+                        className="input mt-1"
+                        value={settings.dpi}
+                        onChange={(event) => updateSettings({ dpi: Number(event.target.value) })}
+                      >
+                        {PRINTER_DPIS.map((dpi) => (
+                          <option key={dpi} value={dpi}>{t(`barcode.labels.dpiOptions.${dpi}`)}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <p className="label">{t('barcode.labels.direction')}</p>
+                      <button
+                        type="button"
+                        onClick={() => updateSettings({ rotate: !settings.rotate })}
+                        aria-pressed={settings.rotate}
+                        className={`mt-1 flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition ${
+                          settings.rotate
+                            ? 'bg-primary text-white shadow-sm'
+                            : 'bg-white text-secondary-700 ring-1 ring-secondary-200 hover:bg-secondary-50 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700'
+                        }`}
+                      >
+                        <RotateCw size={15} />
+                        {t(settings.rotate ? 'barcode.labels.rotated' : 'barcode.labels.rotate')}
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div>
+                  <p className="label">{t('barcode.labels.textSize')}</p>
+                  <div className="mt-1 grid grid-cols-3 gap-1 rounded-xl bg-secondary-100/70 p-1 dark:bg-slate-800">
+                    {TEXT_SIZE_KEYS.map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => updateSettings({ textSize: key })}
+                        aria-pressed={settings.textSize === key}
+                        className={`rounded-lg py-1.5 text-sm font-semibold transition ${
+                          settings.textSize === key
+                            ? 'bg-white text-ink shadow-sm dark:bg-slate-950 dark:text-slate-100'
+                            : 'text-secondary-600 hover:text-ink dark:text-slate-300'
+                        }`}
+                      >
+                        {t(`barcode.labels.textSizes.${key}`)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="label">{t('barcode.labels.showOnLabel')}</p>
+                  <div className="mt-2 flex flex-wrap gap-3">
+                    {['name', 'price', 'code'].map((key) => (
+                      <label key={key} className="flex items-center gap-2 text-sm text-secondary-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          className="rounded border-secondary-300 text-primary focus:ring-primary"
+                          checked={settings.show[key]}
+                          onChange={(event) => updateSettings({ show: { ...settings.show, [key]: event.target.checked } })}
+                        />
+                        {t(`barcode.labels.show.${key}`)}
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                {isRoll ? <p className="text-xs text-secondary-500">{t('barcode.labels.sizeHint')}</p> : null}
               </div>
-              <div>
-                <p className="label">{t('barcode.labels.direction')}</p>
-                <button
-                  type="button"
-                  onClick={() => updateSettings({ rotate: !settings.rotate })}
-                  aria-pressed={settings.rotate}
-                  className={`mt-1 flex h-10 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold transition ${
-                    settings.rotate
-                      ? 'bg-primary text-white shadow-sm'
-                      : 'bg-white text-secondary-700 ring-1 ring-secondary-200 hover:bg-secondary-50 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700'
-                  }`}
-                >
-                  <RotateCw size={15} />
-                  {t(settings.rotate ? 'barcode.labels.rotated' : 'barcode.labels.rotate')}
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          <div>
-            <p className="label">{t('barcode.labels.textSize')}</p>
-            <div className="mt-1 grid grid-cols-3 gap-1 rounded-xl bg-secondary-100/70 p-1 dark:bg-slate-800">
-              {TEXT_SIZE_KEYS.map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => updateSettings({ textSize: key })}
-                  aria-pressed={settings.textSize === key}
-                  className={`rounded-lg py-1.5 text-sm font-semibold transition ${
-                    settings.textSize === key
-                      ? 'bg-white text-ink shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                      : 'text-secondary-600 hover:text-ink dark:text-slate-300'
-                  }`}
-                >
-                  {t(`barcode.labels.textSizes.${key}`)}
-                </button>
-              ))}
-            </div>
+            </details>
           </div>
-
-          <div>
-            <p className="label">{t('barcode.labels.showOnLabel')}</p>
-            <div className="mt-2 flex flex-wrap gap-3">
-              {['name', 'price', 'code'].map((key) => (
-                <label key={key} className="flex items-center gap-2 text-sm text-secondary-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    className="rounded border-secondary-300 text-primary focus:ring-primary"
-                    checked={settings.show[key]}
-                    onChange={(event) => updateSettings({ show: { ...settings.show, [key]: event.target.checked } })}
-                  />
-                  {t(`barcode.labels.show.${key}`)}
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-mist/70 p-4 dark:bg-slate-900/50">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-[0.15em] text-secondary-500">{t('barcode.labels.preview')}</p>
-            <LabelPreview product={previewProduct} settings={settings} money={money} t={t} />
-          </div>
-
-          <details className="rounded-2xl border border-secondary-200/80 px-3 py-2.5 text-xs leading-relaxed text-secondary-600 dark:border-slate-800 dark:text-slate-300">
-            <summary className="cursor-pointer font-semibold text-ink dark:text-slate-100">{t('barcode.labels.help.title')}</summary>
-            <ul className="mt-2 list-disc space-y-1.5 pl-4">
-              <li>{t('barcode.labels.help.bluetooth')}</li>
-              <li>{t('barcode.labels.help.blank')}</li>
-              <li>{t('barcode.labels.help.sameSize')}</li>
-              <li>{t('barcode.labels.help.desktop')}</li>
-              <li>{t('barcode.labels.help.faint')}</li>
-            </ul>
-          </details>
         </div>
       </div>
     </Dialog>
