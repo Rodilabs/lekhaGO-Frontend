@@ -331,7 +331,7 @@ async function listenToBluetoothReplies(map, onReply) {
     try {
       characteristic.addEventListener('characteristicvaluechanged', (event) => {
         const value = event.target.value;
-        onReply(characteristic.uuid, new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+        onReply(characteristic.uuid, new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice());
       });
       await characteristic.startNotifications();
       started = true;
@@ -373,7 +373,7 @@ async function openBluetooth(device) {
     }
     replies.push({ at: Date.now(), channel: shortUuid(uuid), hex: toHex(bytes.slice(0, 64)) });
     if (replies.length > 60) replies.shift();
-    listeners.forEach((listener) => listener());
+    listeners.forEach((listener) => listener({ channel: shortUuid(uuid), bytes }));
   });
   const deviceInfo = await readDeviceInfo(map);
   const writable = map.flatMap((entry) => entry.characteristics).filter(canWrite);
@@ -498,7 +498,7 @@ async function openSerial(port) {
   const stopReading = readSerialReplies(port, (bytes) => {
     replies.push({ at: Date.now(), channel: 'serial', hex: toHex(bytes.slice(0, 64)) });
     if (replies.length > 60) replies.shift();
-    listeners.forEach((listener) => listener());
+    listeners.forEach((listener) => listener({ channel: 'serial', bytes }));
   });
   return {
     type: 'serial',
