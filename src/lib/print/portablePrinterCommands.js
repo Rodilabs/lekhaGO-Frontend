@@ -539,3 +539,41 @@ export function buildPortablePieces(language, items, context) {
   if (language === 'phomemo') return phomemoPieces(items, context);
   return null;
 }
+
+// ---------- Paper feed test ----------
+
+/**
+ * Tiny jobs that only move the paper, one per printer family. A printer that
+ * prints nothing can be tried with each in turn: the one that moves the paper
+ * shows the channel works and which language to pick. No labels are used.
+ */
+export const FEED_TESTS = [
+  {
+    id: 'fangy',
+    language: 'fangy',
+    pieces: [
+      { bytes: new Uint8Array(12), pauseMs: 300 },
+      { bytes: bytes(0x10, 0xff, 0xf1, 0x01, 0x1b, 0x4a, 0x78), pauseMs: 300 },
+      { bytes: FANGY_STOP, pauseMs: 0, always: true },
+    ],
+  },
+  {
+    id: 'marklife',
+    language: 'yxq',
+    pieces: [
+      { bytes: new Uint8Array(12), pauseMs: 300 },
+      { bytes: bytes(0x10, 0xff, 0xf1, 0x03, 0x1b, 0x4a, 0x78), pauseMs: 300 },
+      { bytes: bytes(0x10, 0xff, 0xf1, 0x45), pauseMs: 0, always: true },
+    ],
+  },
+  { id: 'escpos', language: 'escpos', pieces: [{ bytes: bytes(0x1b, 0x40, 0x1b, 0x4a, 0x78), pauseMs: 0 }] },
+  { id: 'gap', language: 'deli', pieces: [{ bytes: bytes(0x1d, 0x0c), pauseMs: 0 }] },
+  { id: 'tspl', language: 'tspl', pieces: [{ bytes: encoder.encode('SIZE 40 mm,30 mm\r\nGAP 2 mm,0 mm\r\nFORMFEED\r\n'), pauseMs: 0 }] },
+  { id: 'cpcl', language: 'cpcl', pieces: [{ bytes: encoder.encode('! 0 200 200 240 1\r\nFORM\r\nPRINT\r\n'), pauseMs: 0 }] },
+  // FANGY self-test: prints the printer's own settings page on some models.
+  {
+    id: 'selfTest',
+    language: 'fangy',
+    pieces: [{ bytes: new Uint8Array(12), pauseMs: 300 }, { bytes: bytes(0x10, 0xff, 0xf9), pauseMs: 0 }],
+  },
+];
