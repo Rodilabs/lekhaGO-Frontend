@@ -12,6 +12,7 @@ import {
 import {
   DELI_FRAME_HELLO,
   FANGY_STOP,
+  FEED_TESTS,
   FANGY_TABLE,
   crc32,
   deliFrame,
@@ -243,5 +244,21 @@ describe('knowing a pocket printer by its Bluetooth name', () => {
     expect(headDotsForPrinter({ type: 'bluetooth', name: 'Q1A_SS_A21E' })).toBe(96);
     expect(languageForPrinter({ type: 'serial', name: 'Q1A_SS_A21E' })).toBeNull();
     expect(languageForPrinter({ type: 'bluetooth', name: 'Printer001' })).toBeNull();
+  });
+});
+
+describe('paper feed test', () => {
+  it('has one small job per family, each naming a real language', () => {
+    expect(new Set(FEED_TESTS.map((test) => test.id)).size).toBe(FEED_TESTS.length);
+    FEED_TESTS.forEach((test) => {
+      expect(PRINTER_LANGUAGES).toContain(test.language);
+      expect(test.pieces.reduce((sum, piece) => sum + piece.bytes.length, 0)).toBeLessThan(80);
+    });
+  });
+
+  it('closes the Printy Bunny job even if sending fails', () => {
+    const fangy = FEED_TESTS.find((test) => test.id === 'fangy');
+    expect(hex(fangy.pieces.at(-1).bytes)).toBe(hex(FANGY_STOP));
+    expect(fangy.pieces.at(-1).always).toBe(true);
   });
 });
