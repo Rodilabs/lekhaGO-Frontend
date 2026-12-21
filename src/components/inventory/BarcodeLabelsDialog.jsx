@@ -488,7 +488,9 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
     );
 
   const [failedDetails, setFailedDetails] = useState(null);
-  const handleConnect = async (type) => {
+  // `preferredLanguage` is used when the printer does not answer the check
+  // (the Deli S441 button: those printers only connect this way).
+  const handleConnect = async (type, preferredLanguage = '') => {
     setActionError('');
     setFailedDetails(null);
     setFinder(null);
@@ -511,6 +513,7 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
             if (!knownLanguage) updatePrinterOptions({ language: found.language });
             setDetection({ state: 'found', ...found });
           } else {
+            if (!knownLanguage && preferredLanguage) updatePrinterOptions({ language: preferredLanguage });
             setDetection({ state: 'silent', ...found });
           }
         }
@@ -1109,6 +1112,20 @@ export default function BarcodeLabelsDialog({ isOpen, onClose, initialProductIds
                       </Fragment>
                     ))}
                   </p>
+                ) : null}
+                {support.serial ? (
+                  <div className="mt-2 rounded-xl border border-secondary-200/80 p-2 dark:border-slate-800">
+                    <button
+                      type="button"
+                      className="btn-secondary h-9 w-full gap-1.5 text-xs"
+                      onClick={() => handleConnect('serial', 'jiazi')}
+                      disabled={Boolean(printerBusy)}
+                    >
+                      {printerBusy === 'serial' ? <Loader2 size={14} className="animate-spin" /> : <Cable size={14} />}
+                      {t('barcode.labels.printer.s441.connect')}
+                    </button>
+                    <p className="mt-1 text-xs text-secondary-500">{t('barcode.labels.printer.s441.hint')}</p>
+                  </div>
                 ) : null}
                 {failedDetails ? (
                   <div className="mt-2">
