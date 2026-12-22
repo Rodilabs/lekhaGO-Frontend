@@ -2,6 +2,7 @@ import FormSectionCard from '@/components/ui/FormSectionCard.jsx';
 import Switch from '@/components/ui/Switch.jsx';
 import { useI18n } from '@/lib/i18n.jsx';
 import { DESCRIPTION_MAX, cleanSlugInput, slugFromName } from '@/lib/inventory/onlineProduct.js';
+import RupeeHint from '@/components/form/RupeeHint.jsx';
 
 /**
  * The "Online store" part of the item form: whether the item shows online,
@@ -57,6 +58,7 @@ export default function OnlineStoreSection({
                   : String(salePrice || '') || t('inventory.online.onlinePricePlaceholder')
               }
             />
+            <RupeeHint value={value.onlinePrice} />
             <p className="mt-1 text-[11px] text-secondary-500">{t('inventory.online.onlinePriceHint')}</p>
           </div>
           <div>

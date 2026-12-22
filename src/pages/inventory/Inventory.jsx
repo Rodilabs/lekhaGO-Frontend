@@ -85,6 +85,9 @@ import {
   variantLabel,
 } from "../../lib/inventory/onlineProduct.js";
 import { saveVariantRows } from "../../lib/inventory/variantSave.js";
+import { itemFormPriceProblems } from "../../lib/money/priceCheck.js";
+import RupeeHint from "../../components/form/RupeeHint.jsx";
+import PriceCheckDialog from "../../components/inventory/PriceCheckDialog.jsx";
 import {
   buildProductPayload,
   makeEmptyItem,
@@ -468,6 +471,9 @@ export default function Inventory() {
   // The option values of the variant being edited, e.g. { Colour: "Red" }.
   const [variantOptionsDraft, setVariantOptionsDraft] = useState(null);
   const savedVariantOptions = useRef(null);
+  // Prices as the form loaded them, for the price check on save (null for a new item).
+  const loadedPrices = useRef(null);
+  const [priceProblems, setPriceProblems] = useState([]);
   const [editingOnlineAvailable, setEditingOnlineAvailable] = useState(undefined);
   const isGroupForm = itemMode === "group";
   const catalogKind = getCatalogKind(itemKindId || shopCatalogKindId);
@@ -1250,6 +1256,8 @@ export default function Inventory() {
 
   const resetOnlineState = () => {
     onlineInitial.current = makeEmptyOnline();
+    loadedPrices.current = null;
+    setPriceProblems([]);
     setOnline(makeEmptyOnline());
     setSpecsError("");
     setFormStep("basics");
@@ -1341,6 +1349,7 @@ export default function Inventory() {
     resetOnlineState();
     setEditingId(product.id);
     setForm(productToForm(product));
+    loadedPrices.current = productToForm(product);
     setEditBatches(Array.isArray(product.batches) ? product.batches : []);
     applyOnlineProduct(product);
     setIsOpen(true);
@@ -1349,6 +1358,7 @@ export default function Inventory() {
       const detail = await api.getProduct(product.id);
       if (detail) {
         setForm(productToForm(detail));
+        loadedPrices.current = productToForm(detail);
         setEditBatches(Array.isArray(detail.batches) ? detail.batches : []);
         applyOnlineProduct(detail, { detail: true });
         patchProduct(product.id, detail);
@@ -1537,7 +1547,50 @@ export default function Inventory() {
     setDetailInitialTab("overview");
   };
 
-  const handleSubmit = async (event) => {
+  // Prices that look like typos, compared with the values the form loaded.
+  const collectPriceProblems = () => itemFormPriceProblems({
+    form,
+    online: onlineSelling ? online : null,
+    loaded: editingId ? loadedPrices.current : null,
+    onlineLoaded: editingId ? onlineInitial.current : null,
+    label: variantOptionsDraft
+      ? variantLabel(variantOptionsDraft) || String(form.name || "").trim()
+      : String(form.name || "").trim(),
+    isGroup: isGroupForm,
+    variantRows: isGroupForm ? variantRows : [],
+    checkPurchasePrice: canManagePurchasePrice && canViewPurchasePrice,
+  });
+
+  const PRICE_FIELD_IDS = {
+    salePrice: "inventory-sale-price",
+    purchasePrice: "inventory-purchase-price",
+    secondarySalePrice: "inventory-secondary-sale-price",
+    onlinePrice: "inventory-online-price",
+    compareAtPrice: "inventory-compare-at",
+  };
+
+  // "Go back" in the price check: open the step with the first price and focus it.
+  const goBackToPrice = () => {
+    const first = priceProblems[0];
+    setPriceProblems([]);
+    const id = first ? PRICE_FIELD_IDS[first.field] : "";
+    const field = id ? document.getElementById(id) : null;
+    const stepId = field?.closest?.("[data-step]")?.dataset?.step;
+    if (stepId) goToStep(stepId);
+    if (field) {
+      window.setTimeout(() => {
+        field.focus();
+        field.select?.();
+      }, 60);
+    }
+  };
+
+  const saveDespitePrices = () => {
+    setPriceProblems([]);
+    handleSubmit({ preventDefault() {} }, { skipPriceCheck: true });
+  };
+
+  const handleSubmit = async (event, { skipPriceCheck = false } = {}) => {
     event.preventDefault();
     if (!canManageInventory) {
       setStatus({
@@ -1552,6 +1605,14 @@ export default function Inventory() {
       if (specsCheck.error) {
         setStatus({ type: "error", message: t(`inventory.specs.errors.${specsCheck.error}`, { max: SPECS_MAX }) });
         goToStep("online");
+        return;
+      }
+    }
+    // Warn about prices that look like typos; the owner may still save.
+    if (!skipPriceCheck) {
+      const problems = collectPriceProblems();
+      if (problems.length) {
+        setPriceProblems(problems);
         return;
       }
     }
@@ -3500,6 +3561,7 @@ export default function Inventory() {
                     value={form.salePrice}
                     onChange={handleFormChange}
                   />
+                  <RupeeHint value={form.salePrice} />
                 </div>
                 {canViewPurchasePrice ? (
                   <div>
@@ -3517,6 +3579,7 @@ export default function Inventory() {
                       readOnly={!canManagePurchasePrice}
                       disabled={!canManagePurchasePrice}
                     />
+                    <RupeeHint value={form.purchasePrice} />
                   </div>
                 ) : null}
                 <div className="lg:col-start-3 lg:border-l lg:border-secondary-200 lg:pl-6 dark:border-slate-800">
@@ -3532,6 +3595,7 @@ export default function Inventory() {
                     value={form.secondarySalePrice}
                     onChange={handleFormChange}
                   />
+                  <RupeeHint value={form.secondarySalePrice} />
                 </div>
                 </>
                 ) : null}
@@ -3886,6 +3950,12 @@ export default function Inventory() {
           if (!imageUploading) setVideoDraft(null);
         }}
         onSave={handleVideoChosen}
+      />
+
+      <PriceCheckDialog
+        problems={priceProblems}
+        onGoBack={goBackToPrice}
+        onSaveAnyway={saveDespitePrices}
       />
 
       <ConfirmDialog

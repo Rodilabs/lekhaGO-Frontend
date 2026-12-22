@@ -3,6 +3,7 @@ import { studentsEn } from './students/strings.js';
 import { onlineOrdersEn, onlineOrdersNe } from './onlineStore/strings.js';
 import { accountsEn, accountsNe } from './accounts/strings.js';
 import { openingCashEn, openingCashNe } from './finance/openingCashStrings.js';
+import { priceCheckEn, priceCheckNe } from './inventory/priceCheckStrings.js';
 
 const dictionaries = {
   en: {
@@ -3137,6 +3138,7 @@ const dictionaries = {
     onlineOrders: onlineOrdersEn,
     accounts: accountsEn,
     openingCash: openingCashEn,
+    priceCheck: priceCheckEn,
   },
   ne: {
     locale: 'नेपाली',
@@ -6213,6 +6215,7 @@ const dictionaries = {
     onlineOrders: onlineOrdersNe,
     accounts: accountsNe,
     openingCash: openingCashNe,
+    priceCheck: priceCheckNe,
   },
 };
 
