@@ -14,6 +14,7 @@ import {
   SHORT_TEXT_MAX,
   SWATCH_COLOUR,
 } from '@/lib/inventory/onlineProduct.js';
+import RupeeHint from '@/components/form/RupeeHint.jsx';
 
 /**
  * Extra details the shop's website shows: brand, a crossed-out "was" price,
@@ -76,6 +77,7 @@ export default function ShopWindowSection({
               onChange={set('compareAtPrice')}
               placeholder={t('common.optional')}
             />
+            <RupeeHint value={value.compareAtPrice} />
             <p className="mt-1 text-[11px] text-secondary-500">{t('onlineOrders.shopWindow.compareAtPriceHint')}</p>
           </div>
           <div>

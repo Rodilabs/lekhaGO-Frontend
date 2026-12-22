@@ -8,6 +8,7 @@ import {
   variantLabel,
 } from '@/lib/inventory/onlineProduct.js';
 import { unusedSuggestions } from '@/lib/inventory/catalogKinds.js';
+import RupeeHint from '@/components/form/RupeeHint.jsx';
 
 const formatQty = (value) =>
   Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
@@ -229,30 +230,36 @@ export default function VariantsEditor({
                     aria-label={t('inventory.itemCode')}
                     autoComplete="off"
                   />
-                  <input
-                    id={`inventory-variant-${rowIndex}-sale`}
-                    className="input-compact w-full"
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={row.salePrice}
-                    onChange={(event) => updateRow(row.key, { salePrice: event.target.value })}
-                    placeholder={t('products.salePrice')}
-                    aria-label={t('products.salePrice')}
-                  />
-                  {showPurchase ? (
+                  <div className="min-w-0">
                     <input
-                      id={`inventory-variant-${rowIndex}-purchase`}
+                      id={`inventory-variant-${rowIndex}-sale`}
                       className="input-compact w-full"
                       type="number"
                       step="0.01"
                       min="0"
-                      value={row.purchasePrice}
-                      onChange={(event) => updateRow(row.key, { purchasePrice: event.target.value })}
-                      placeholder={t('products.purchasePrice')}
-                      aria-label={t('products.purchasePrice')}
-                      disabled={!canManagePurchasePrice}
+                      value={row.salePrice}
+                      onChange={(event) => updateRow(row.key, { salePrice: event.target.value })}
+                      placeholder={t('products.salePrice')}
+                      aria-label={t('products.salePrice')}
                     />
+                    <RupeeHint value={row.salePrice} className="truncate" />
+                  </div>
+                  {showPurchase ? (
+                    <div className="min-w-0">
+                      <input
+                        id={`inventory-variant-${rowIndex}-purchase`}
+                        className="input-compact w-full"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={row.purchasePrice}
+                        onChange={(event) => updateRow(row.key, { purchasePrice: event.target.value })}
+                        placeholder={t('products.purchasePrice')}
+                        aria-label={t('products.purchasePrice')}
+                        disabled={!canManagePurchasePrice}
+                      />
+                      <RupeeHint value={row.purchasePrice} className="truncate" />
+                    </div>
                   ) : null}
                   <input
                     id={`inventory-variant-${rowIndex}-stock`}

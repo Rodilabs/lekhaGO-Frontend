@@ -1893,6 +1893,12 @@ export const api = {
       headers: { "Content-Type": "" },
     });
   },
+  // What the website shows besides products: announcements, highlights,
+  // home banners and services. A list sent in the body replaces that list.
+  getStorefrontContent: () => request("/api/online-store/storefront/content"),
+  saveStorefrontContent: (body) =>
+    request("/api/online-store/storefront/content", { method: "PUT", body: JSON.stringify(body) }),
+  getStorefrontContentSuggestions: () => request("/api/online-store/storefront/content/suggestions"),
   getStorePaymentAccounts: () => request("/api/online-store/payment-accounts"),
   saveStorePaymentAccount: (provider, body) =>
     request(`/api/online-store/payment-accounts/${provider}`, { method: "PUT", body: JSON.stringify(body) }),

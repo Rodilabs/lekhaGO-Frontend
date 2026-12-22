@@ -24,6 +24,7 @@ import {
 import { CATALOG_KINDS, readCatalogKind } from '@/lib/inventory/catalogKinds.js';
 import { hasOnlineStoreAddon } from '@/lib/onlineStore/access.js';
 import OnlineStoreSettings from '@/components/onlineStore/OnlineStoreSettings.jsx';
+import { confirmLeave } from '@/lib/onlineStore/unsavedGuard.js';
 import { useI18n } from '../../lib/i18n.jsx';
 import { EMPTY_STAFF_SUMMARY } from '../../lib/business/staff';
 import { getSubscriptionGuard, getSubscriptionStatusState, humanizeKey } from '../../lib/subscription';
@@ -365,6 +366,8 @@ export default function Settings() {
   };
 
   const handleTabChange = (tab) => {
+    // Storefront content asks before its unsaved changes are dropped.
+    if (tab !== activeTab && !confirmLeave()) return;
     const nextParams = new URLSearchParams(searchParams);
 
     if (!tab || tab === defaultTab) {
@@ -965,6 +968,8 @@ export default function Settings() {
           canManageCatalog={canManageFeature('inventory')}
           isOwner={isOwner}
           businessName={business?.name || settings?.companyName || ''}
+          contentEnabled={businessProfile?.modules?.onlineStore === true}
+          businessPhone={settings?.phone || business?.phone || ''}
         />
       ) : null}
     </div>
