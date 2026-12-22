@@ -4,6 +4,8 @@ import StoreWebsitePanel from '@/components/onlineStore/StoreWebsitePanel.jsx';
 import StorePaymentsPanel from '@/components/onlineStore/StorePaymentsPanel.jsx';
 import StoreBrandsPanel from '@/components/onlineStore/StoreBrandsPanel.jsx';
 import StoreCategoriesPanel from '@/components/onlineStore/StoreCategoriesPanel.jsx';
+import StorefrontContentPanel from '@/components/onlineStore/content/StorefrontContentPanel.jsx';
+import { confirmLeave } from '@/lib/onlineStore/unsavedGuard.js';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n.jsx';
 import {
@@ -14,7 +16,7 @@ import {
   storefrontToForm,
 } from '@/lib/onlineStore/access.js';
 
-const SECTIONS = ['website', 'payments', 'brands', 'categories'];
+const SECTIONS = ['website', 'content', 'payments', 'brands', 'categories'];
 const FORM_SECTIONS = ['website', 'payments'];
 
 /**
@@ -27,6 +29,8 @@ export default function OnlineStoreSettings({
   canManageCatalog = false,
   isOwner = false,
   businessName = '',
+  contentEnabled = false,
+  businessPhone = '',
 }) {
   const { t } = useI18n();
   const [section, setSection] = useState('website');
@@ -36,6 +40,8 @@ export default function OnlineStoreSettings({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  // Storefront content hides itself when the server says the add-on is off.
+  const [contentHidden, setContentHidden] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -89,7 +95,26 @@ export default function OnlineStoreSettings({
     }
   };
 
-  const sections = SECTIONS.filter((key) => FORM_SECTIONS.includes(key) || canViewCatalog);
+  const showContent = contentEnabled && !contentHidden;
+  const sections = SECTIONS.filter((key) => (
+    key === 'content' ? showContent : FORM_SECTIONS.includes(key) || canViewCatalog
+  ));
+
+  const openSection = (key) => {
+    if (key === section) return;
+    if (section === 'content' && !confirmLeave()) return;
+    setSection(key);
+  };
+
+  // "Add a WhatsApp number in Contact settings first": open Website at Contact.
+  const openContact = () => {
+    openSection('website');
+    window.setTimeout(() => {
+      const field = document.getElementById('store-contact-whatsapp');
+      field?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      field?.focus?.({ preventScroll: true });
+    }, 80);
+  };
   const dirty = Boolean(form && savedForm) && JSON.stringify(form) !== JSON.stringify(savedForm);
   const showForm = FORM_SECTIONS.includes(section);
 
@@ -103,14 +128,14 @@ export default function OnlineStoreSettings({
             type="button"
             role="tab"
             aria-selected={section === key}
-            onClick={() => setSection(key)}
+            onClick={() => openSection(key)}
             className={`shrink-0 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition ${
               section === key
                 ? 'border-primary bg-primary text-white'
                 : 'border-secondary-200 text-secondary-600 hover:border-primary/60 dark:border-slate-700 dark:text-secondary-300'
             }`}
           >
-            {t(`onlineOrders.store.tabs.${key}`)}
+            {key === 'content' ? t('storefrontContent.tab') : t(`onlineOrders.store.tabs.${key}`)}
           </button>
         ))}
       </div>
@@ -152,6 +177,20 @@ export default function OnlineStoreSettings({
             ) : null}
           </>
         )
+      ) : null}
+
+      {section === 'content' && showContent ? (
+        <StorefrontContentPanel
+          canManage={canManage}
+          contact={savedForm?.contact || {}}
+          businessPhone={businessPhone}
+          onOpenWebsite={() => openSection('website')}
+          onOpenContact={openContact}
+          onUnavailable={() => {
+            setContentHidden(true);
+            setSection('website');
+          }}
+        />
       ) : null}
 
       {section === 'brands' && canViewCatalog ? <StoreBrandsPanel canManage={canManageCatalog} /> : null}
