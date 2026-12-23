@@ -22,7 +22,8 @@ import { useBusinessSettings } from "../../lib/business/businessSettings";
 import { hasStudentsAddon } from "../../lib/students/access";
 import { getServicesDisplayLabel } from "../../lib/business/businessTypeConfig.js";
 import { useI18n } from "../../lib/i18n.jsx";
-import { printElement, printThermalReceipt } from "../../lib/print/print.js";
+import { printElement } from "../../lib/print/print.js";
+import useReceiptPrint from "../../components/print/useReceiptPrint.js";
 import {
   getJewelleryBreakdown,
   getPurityOptionsForMetal,
@@ -286,6 +287,9 @@ export default function Services() {
   const [invoiceOrder, setInvoiceOrder] = useState(null);
   const [invoiceLoading, setInvoiceLoading] = useState(false);
   const [isThermalInvoice, setIsThermalInvoice] = useState(false);
+  // "Print Thermal" from the list prints as soon as the bill has loaded.
+  const [autoPrintThermal, setAutoPrintThermal] = useState(false);
+  const printReceipt = useReceiptPrint();
   const thermalInvoicePrintRef = useRef(null);
 
   // ── Attribute definitions for invoice display ──
@@ -1331,6 +1335,7 @@ export default function Services() {
 
   const openInvoiceModal = async (order, options = {}) => {
     setIsThermalInvoice(options.thermal === true);
+    setAutoPrintThermal(options.print === true && options.thermal === true);
     setInvoiceOrder(normalizeServiceOrder(order));
     setInvoiceLoading(true);
     try {
@@ -1541,9 +1546,24 @@ export default function Services() {
   };
 
   const handlePrintThermal = async () => {
-    printThermalReceipt(thermalInvoicePrintRef.current);
+    const result = await printReceipt(thermalInvoicePrintRef.current, {
+      invoiceNo: invoiceOrder?.orderNo || "",
+    });
     await trackServiceReprint();
+    return result;
   };
+
+  const handlePrintThermalRef = useRef(handlePrintThermal);
+  handlePrintThermalRef.current = handlePrintThermal;
+  useEffect(() => {
+    if (!autoPrintThermal || !invoiceOrder || invoiceLoading || !isThermalInvoice) return undefined;
+    const frame = window.requestAnimationFrame(async () => {
+      setAutoPrintThermal(false);
+      await handlePrintThermalRef.current();
+      setInvoiceOrder(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [autoPrintThermal, invoiceOrder, invoiceLoading, isThermalInvoice]);
 
   const trackServiceReprint = async () => {
     if (!invoiceOrder?.id || !isIrdLocked(invoiceOrder)) return;
