@@ -49,7 +49,9 @@ import { useBusinessSettings } from "../../lib/business/businessSettings";
 import { getCreatorDisplayName } from "../../lib/records";
 import InvoiceHeader from "../../components/layout/InvoiceHeader";
 import ThermalReceipt from "../../components/print/ThermalReceipt";
-import { printElement, printThermalReceipt } from "../../lib/print/print";
+import { printElement } from "../../lib/print/print";
+import useReceiptPrint from "../../components/print/useReceiptPrint.js";
+import ReceiptPrinterButton from "../../components/print/ReceiptPrinterButton.jsx";
 import dayjs from "../../lib/dates/datetime";
 import {
   buildPaymentPayload,
@@ -277,6 +279,8 @@ const [mobileStep, setMobileStep] = useState("details");
   const [invoiceOrder, setInvoiceOrder] = useState(null);
   const [invoiceLoading, setInvoiceLoading] = useState(false);
   const [isThermalInvoice, setIsThermalInvoice] = useState(false);
+  const [autoPrintThermal, setAutoPrintThermal] = useState(false);
+  const printReceipt = useReceiptPrint();
   const invoicePrintRef = useRef(null);
   const thermalInvoicePrintRef = useRef(null);
 
@@ -1220,6 +1224,7 @@ const [mobileStep, setMobileStep] = useState("details");
   // ── Invoice / Bill modal handlers ──
   const openInvoiceModal = async (purchase, options = {}) => {
     setIsThermalInvoice(options.thermal === true);
+    setAutoPrintThermal(options.print === true && options.thermal === true);
 setInvoiceOrder(purchase);
     setInvoiceLoading(true);
     try {
@@ -1237,9 +1242,25 @@ setInvoiceOrder(purchase);
     await trackPurchaseReprint();
   };
   const handlePrintThermal = async () => {
-    printThermalReceipt(thermalInvoicePrintRef.current);
+    const result = await printReceipt(thermalInvoicePrintRef.current, {
+      invoiceNo: cleanInvoiceNo(invoiceOrder?.invoiceNo) || "",
+    });
     await trackPurchaseReprint();
+    return result;
   };
+
+  // "Print Thermal" from the list prints as soon as the bill has loaded.
+  const handlePrintThermalRef = useRef(handlePrintThermal);
+  handlePrintThermalRef.current = handlePrintThermal;
+  useEffect(() => {
+    if (!autoPrintThermal || !invoiceOrder || invoiceLoading || !isThermalInvoice) return undefined;
+    const frame = window.requestAnimationFrame(async () => {
+      setAutoPrintThermal(false);
+      await handlePrintThermalRef.current();
+      setInvoiceOrder(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [autoPrintThermal, invoiceOrder, invoiceLoading, isThermalInvoice]);
 
   const trackPurchaseReprint = async () => {
     if (!invoiceOrder?.id || !isIrdLocked(invoiceOrder)) return;
@@ -1312,7 +1333,7 @@ setInvoiceOrder(purchase);
       {
         label: "Print Thermal",
         icon: Printer,
-        onClick: () => openInvoiceModal(purchase, { thermal: true }),
+        onClick: () => openInvoiceModal(purchase, { print: true, thermal: true }),
       },
     );
 
@@ -2754,13 +2775,16 @@ setInvoiceOrder(purchase);
                     Thermal POS
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={isThermalInvoice ? handlePrintThermal : handlePrint}
-                >
+                <div className="flex flex-wrap items-center gap-2">
+                  {isThermalInvoice ? <ReceiptPrinterButton className="btn-secondary" /> : null}
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={isThermalInvoice ? () => handlePrintThermal() : handlePrint}
+                  >
 {isThermalInvoice ? "Print Thermal" : "Download PDF"}
-                </button>
+                  </button>
+                </div>
               </div>
 {!invoiceOrder || invoiceLoading ? (
               <div className="card flex items-center justify-center py-16">

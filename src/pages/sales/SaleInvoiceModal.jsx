@@ -1,9 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import InvoiceHeader from "@/components/layout/InvoiceHeader";
 import ThermalReceipt from "@/components/print/ThermalReceipt";
 import DateDisplay from "@/components/form/DateDisplay.jsx";
 import { getCreatorDisplayName } from "@/lib/records";
-import { printElement, printThermalReceipt } from "@/lib/print/print";
+import { printElement } from "@/lib/print/print";
+import ReceiptPrinterButton from "@/components/print/ReceiptPrinterButton";
+import useReceiptPrint from "@/components/print/useReceiptPrint";
 import { getIrdReprintLabel } from "@/lib/compliance/ird";
 import dayjs from "@/lib/dates/datetime";
 import { formatTaxLabel, getBillTaxRate } from "@/lib/money/taxLabel";
@@ -18,10 +20,29 @@ export default function SaleInvoiceModal({
   money,
   initialThermal = false,
   showPaymentHistory = false,
+  // Print the thermal receipt by itself once the full bill is here, then
+  // tell the parent with `onAutoPrinted(result)` (for one-click printing).
+  autoPrint = false,
+  onAutoPrinted,
+  autoPrintNotify = true,
 }) {
   const [isThermal, setIsThermal] = useState(initialThermal);
   const printRef = useRef(null);
   const thermalPrintRef = useRef(null);
+  const printReceipt = useReceiptPrint();
+  const autoPrintDoneRef = useRef(false);
+  const autoPrintRef = useRef(null);
+
+  const fullBillLoaded = Array.isArray(sale?.SaleItems);
+  useEffect(() => {
+    if (!autoPrint || autoPrintDoneRef.current || !isThermal || !fullBillLoaded) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      if (autoPrintDoneRef.current) return;
+      autoPrintDoneRef.current = true;
+      autoPrintRef.current?.();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [autoPrint, isThermal, fullBillLoaded]);
 
   if (!sale) return null;
 
@@ -49,9 +70,18 @@ export default function SaleInvoiceModal({
     await trackReprint();
   };
 
-  const handlePrintThermal = async () => {
-    printThermalReceipt(thermalPrintRef.current);
+  const handlePrintThermal = async ({ notify = true } = {}) => {
+    const result = await printReceipt(thermalPrintRef.current, {
+      invoiceNo: sale.invoiceNo || "",
+      notify,
+    });
     await trackReprint();
+    return result;
+  };
+
+  autoPrintRef.current = async () => {
+    const result = await handlePrintThermal({ notify: autoPrintNotify });
+    onAutoPrinted?.(result);
   };
 
   const totalReceived =
@@ -104,13 +134,16 @@ export default function SaleInvoiceModal({
               Thermal Print
             </button>
           </div>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={isThermal ? handlePrintThermal : handlePrint}
-          >
-            {isThermal ? "Print Thermal" : "Download PDF"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isThermal ? <ReceiptPrinterButton className="btn-secondary" /> : null}
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={isThermal ? () => handlePrintThermal() : handlePrint}
+            >
+              {isThermal ? "Print Thermal" : "Download PDF"}
+            </button>
+          </div>
         </div>
 
         {isThermal ? (

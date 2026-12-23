@@ -3,7 +3,9 @@ import InvoiceHeader from "@/components/layout/InvoiceHeader";
 import ThermalReceipt from "@/components/print/ThermalReceipt";
 import DateDisplay from "@/components/form/DateDisplay.jsx";
 import { getCreatorDisplayName } from "@/lib/records";
-import { printElement, printThermalReceipt } from "@/lib/print/print";
+import { printElement } from "@/lib/print/print";
+import ReceiptPrinterButton from "@/components/print/ReceiptPrinterButton";
+import useReceiptPrint from "@/components/print/useReceiptPrint";
 import { getIrdReprintLabel } from "@/lib/compliance/ird";
 import { api } from "@/lib/api";
 import dayjs from "@/lib/dates/datetime";
@@ -30,6 +32,7 @@ export default function PartyBillModal({
   const [rec, setRec] = useState(record);
   const printRef = useRef(null);
   const thermalPrintRef = useRef(null);
+  const printReceipt = useReceiptPrint();
 
   if (!rec) return null;
 
@@ -57,7 +60,7 @@ export default function PartyBillModal({
   };
 
   const handlePrintThermal = async () => {
-    printThermalReceipt(thermalPrintRef);
+    await printReceipt(thermalPrintRef.current, { invoiceNo: rec.invoiceNo || "" });
     await trackReprint();
   };
 
@@ -111,13 +114,16 @@ export default function PartyBillModal({
               Thermal Print
             </button>
           </div>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={isThermal ? handlePrintThermal : handlePrint}
-          >
-            {isThermal ? "Print Thermal" : "Download PDF"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isThermal ? <ReceiptPrinterButton className="btn-secondary" /> : null}
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={isThermal ? handlePrintThermal : handlePrint}
+            >
+              {isThermal ? "Print Thermal" : "Download PDF"}
+            </button>
+          </div>
         </div>
 
         {isThermal ? (

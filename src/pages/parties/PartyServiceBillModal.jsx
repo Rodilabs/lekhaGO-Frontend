@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.js";
 import { useI18n } from "../../lib/i18n.jsx";
 import { useBusinessSettings } from "../../lib/business/businessSettings.jsx";
-import { printElement, printThermalReceipt } from "../../lib/print/print.js";
+import { printElement } from "../../lib/print/print.js";
+import useReceiptPrint from "../../components/print/useReceiptPrint.js";
 import { getIrdReprintLabel, isIrdLocked } from "../../lib/compliance/ird.js";
 import {
   getJewelleryBreakdown,
@@ -31,6 +32,7 @@ export default function PartyServiceBillModal({ record, onClose, onRefreshed, sh
 
   const invoicePrintRef = useRef(null);
   const thermalInvoicePrintRef = useRef(null);
+  const printReceipt = useReceiptPrint();
 
   const businessType = String(businessProfile?.type || "").toLowerCase();
   const isGym = businessType === "gym";
@@ -123,7 +125,7 @@ export default function PartyServiceBillModal({ record, onClose, onRefreshed, sh
   };
 
   const handlePrintThermal = async () => {
-    printThermalReceipt(thermalInvoicePrintRef.current);
+    await printReceipt(thermalInvoicePrintRef.current);
     await trackReprint();
   };
 

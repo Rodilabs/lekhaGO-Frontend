@@ -1,6 +1,7 @@
 import DateDisplay from "@/components/form/DateDisplay.jsx";
 import InvoiceHeader from "@/components/layout/InvoiceHeader";
 import ThermalReceipt from "@/components/print/ThermalReceipt";
+import ReceiptPrinterButton from "@/components/print/ReceiptPrinterButton";
 import { getCreatorDisplayName } from "@/lib/records";
 import dayjs from "@/lib/dates/datetime";
 import { formatTaxLabel, getBillTaxRate } from "@/lib/money/taxLabel";
@@ -61,13 +62,16 @@ export default function ServiceInvoiceModal({
                   Thermal Print
                 </button>
               </div>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={isThermalInvoice ? handlePrintThermal : handlePrint}
-              >
-                {isThermalInvoice ? "Print Thermal" : "Download PDF"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {isThermalInvoice ? <ReceiptPrinterButton className="btn-secondary" /> : null}
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={isThermalInvoice ? () => handlePrintThermal() : handlePrint}
+                >
+                  {isThermalInvoice ? "Print Thermal" : "Download PDF"}
+                </button>
+              </div>
             </div>
             {invoiceLoading ? (
               <div className="card flex items-center justify-center py-16">

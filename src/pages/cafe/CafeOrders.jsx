@@ -1195,7 +1195,7 @@ export default function CafeOrders() {
                           </Link>
                           <Link
                             className="rounded-lg p-1.5 text-secondary-500 hover:bg-secondary-100"
-                            to={`/app/invoice/sales/${order.id}?thermal=1`}
+                            to={`/app/invoice/sales/${order.id}?thermal=1&autoprint=1`}
                             title="Print Thermal Receipt"
                           >
                             <Printer size={14} />
@@ -1481,7 +1481,7 @@ export default function CafeOrders() {
                             <Link
                               title="Print Thermal Receipt"
                               className="rounded-xl p-2 text-secondary-500 transition hover:bg-secondary-100 hover:text-ink"
-                              to={`/app/invoice/sales/${order.id}?thermal=1`}
+                              to={`/app/invoice/sales/${order.id}?thermal=1&autoprint=1`}
                             >
                               <Printer size={15} />
                             </Link>
