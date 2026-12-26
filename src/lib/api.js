@@ -1904,6 +1904,26 @@ export const api = {
     request(`/api/online-store/payment-accounts/${provider}`, { method: "PUT", body: JSON.stringify(body) }),
   deleteStorePaymentAccount: (provider) =>
     request(`/api/online-store/payment-accounts/${provider}`, { method: "DELETE" }),
+  // The shop's own Cloudflare R2 bucket ("Own storage"). Owner only.
+  // Every answer has { storage }; the secret key never comes back.
+  getStoreStorage: () => request("/api/online-store/storage"),
+  saveStoreStorage: (body) =>
+    request("/api/online-store/storage", { method: "PUT", body: JSON.stringify(body) }),
+  checkStoreStorage: () =>
+    request("/api/online-store/storage/check", { method: "POST", body: JSON.stringify({}) }),
+  countStoreStorageUsage: () =>
+    request("/api/online-store/storage/usage", { method: "POST", body: JSON.stringify({}) }),
+  disconnectStoreStorage: () => request("/api/online-store/storage", { method: "DELETE" }),
+  // The same for a platform admin; the business comes from the URL.
+  getClientStorage: (clientId) => request(`/api/super-admin/clients/${encodeURIComponent(clientId)}/storage`),
+  saveClientStorage: (clientId, body) =>
+    request(`/api/super-admin/clients/${encodeURIComponent(clientId)}/storage`, { method: "PUT", body: JSON.stringify(body) }),
+  checkClientStorage: (clientId) =>
+    request(`/api/super-admin/clients/${encodeURIComponent(clientId)}/storage/check`, { method: "POST", body: JSON.stringify({}) }),
+  countClientStorageUsage: (clientId) =>
+    request(`/api/super-admin/clients/${encodeURIComponent(clientId)}/storage/usage`, { method: "POST", body: JSON.stringify({}) }),
+  disconnectClientStorage: (clientId) =>
+    request(`/api/super-admin/clients/${encodeURIComponent(clientId)}/storage`, { method: "DELETE" }),
   getBrands: () => request("/api/online-store/brands"),
   createBrand: (body) => request("/api/online-store/brands", { method: "POST", body: JSON.stringify(body) }),
   updateBrand: (id, body) =>

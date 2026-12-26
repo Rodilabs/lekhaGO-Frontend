@@ -1,0 +1,233 @@
+// Words for Settings → Online store → Storage (the shop's own Cloudflare R2 bucket).
+
+export const storeStorageEn = {
+  tab: 'Storage',
+  title: 'Storage',
+  loading: 'Loading…',
+  retry: 'Try again',
+  loadFailed: 'Could not load the storage settings.',
+  readOnly: 'Storage cannot be changed right now.',
+
+  cards: {
+    connectTitle: 'Your files are stored by PasalManager.',
+    connectLine1: 'Connect your own Cloudflare R2 bucket to keep product photos and videos in your own account.',
+    connectLine2: 'Cloudflare gives 10 GB free; above that, Cloudflare bills you directly.',
+    connectedTitle: 'New uploads go to your bucket {{bucket}}.',
+    offTitle: 'Saved but switched off. New uploads go to PasalManager storage.',
+    offSwitch: 'Send new uploads to my bucket',
+    offSwitchHint: 'Your keys are tested before it switches on.',
+    failingTitle: 'Your bucket refused the last file: {{error}}',
+    failingTitleNoReason: 'Your bucket refused the last file.',
+    failingLine: 'Files go to PasalManager storage until this is fixed.',
+    bucket: 'Bucket',
+    publicLink: 'Public link',
+    keyEnds: 'Access Key ID ends in …{{last}}',
+  },
+
+  actions: {
+    connect: 'Connect my R2 bucket',
+    testAgain: 'Test again',
+    testing: 'Testing…',
+    refreshUsage: 'Refresh space used',
+    counting: 'Counting files…',
+    edit: 'Edit',
+    disconnect: 'Disconnect',
+  },
+
+  usage: {
+    title: 'Space used',
+    ofFree: '{{used}} of {{free}} free',
+    atLeastOfFree: 'At least {{used}} of {{free}} free',
+    files: '{{count}} files',
+    atLeastFiles: 'At least {{count}} files',
+    counted: 'Counted {{when}}',
+    countedFromUploads: 'Counted from uploads since connecting',
+    near: 'Close to the free 10 GB.',
+    over: 'Above the free 10 GB. Cloudflare bills your account for the extra space (about USD 0.015 per GB a month).',
+    partial: 'The bucket has more than 100,000 files, so only part was counted.',
+    refreshed: 'Space used is up to date.',
+  },
+
+  check: {
+    ok: 'Your bucket works.',
+    failed: 'Your bucket refused the test: {{error}}',
+    failedNoReason: 'Your bucket refused the test.',
+    publicChecking: 'Checking the public link…',
+    publicOk: 'Public link works ✓',
+    publicFailed: 'Files were saved, but the public link does not open them. Turn on public access for the bucket (custom domain or r2.dev) and check the Public link.',
+  },
+
+  form: {
+    connectTitle: 'Connect your R2 bucket',
+    editTitle: 'Edit your R2 bucket',
+    accountId: 'Account ID',
+    accountIdHelp: "Cloudflare dashboard → R2 → right side, 'Account ID' (32 characters).",
+    bucket: 'Bucket name',
+    bucketHelp: 'The bucket you created for this shop, e.g. kangaroo-media.',
+    publicBaseUrl: 'Public link',
+    publicBaseUrlHelp: 'R2 → your bucket → Settings → Public access. Use your custom domain (recommended, e.g. https://media.yourshop.com) or the https://pub-….r2.dev link.',
+    accessKeyId: 'Access Key ID',
+    secretAccessKey: 'Secret Access Key',
+    keysHelp: 'R2 → Manage API tokens → Create token → permission Object Read & Write, limited to this bucket. Copy both keys; Cloudflare shows the secret only once.',
+    savedEndsIn: 'Saved, ends in …{{last}}',
+    savedSecret: 'Saved (hidden)',
+    advanced: 'Advanced',
+    jurisdiction: 'Jurisdiction',
+    jurisdictionHelp: 'Only for buckets created with a jurisdiction. Most shops use Default.',
+    jurisdictions: {
+      default: 'Default',
+      eu: 'EU',
+      fedramp: 'FedRAMP',
+    },
+    keyPrefix: 'Folder',
+    keyPrefixHelp: 'The folder inside the bucket where files are kept.',
+    required: 'Fill in {{field}}.',
+    submit: 'Test and connect',
+    testing: 'Testing your bucket…',
+    cancel: 'Cancel',
+    close: 'Close',
+    connected: 'Connected. New uploads go to your bucket.',
+    savedOff: 'Settings were saved switched off. Fix the box Cloudflare complained about and press Test and connect again.',
+  },
+
+  guide: {
+    title: 'How to set this up in Cloudflare',
+    step1: "Sign in to the shop's Cloudflare account (the one the website is deployed on) → R2 → Create bucket (name it after the shop, location Automatic).",
+    step2: 'Bucket → Settings → Public access: connect a custom domain (e.g. media.yourshop.com, best for a live shop) or allow the r2.dev link (fine for testing; Cloudflare limits its speed).',
+    step3: 'R2 → Manage API tokens → Create API token → Object Read & Write → apply to this bucket only → Create. Copy the Access Key ID and Secret Access Key.',
+    step4: 'Copy the Account ID from the R2 overview page.',
+    step5: 'Paste everything here and press Test and connect.',
+  },
+
+  disconnect: {
+    title: 'Disconnect your bucket?',
+    body: 'New uploads will go to PasalManager storage again. Files already in your bucket stay there, and products keep showing them as long as the bucket stays public. Nothing is deleted.',
+    confirm: 'Disconnect',
+    done: 'Disconnected. New uploads go to PasalManager storage.',
+  },
+
+  switchOn: {
+    done: 'Switched on. New uploads go to your bucket.',
+  },
+
+  uploadFailed: {
+    title: 'Your own storage refused this file.',
+    checkStorage: 'Check storage',
+  },
+};
+
+export const storeStorageNe = {
+  tab: 'स्टोरेज',
+  title: 'स्टोरेज',
+  loading: 'लोड हुँदैछ…',
+  retry: 'फेरि प्रयास गर्नुहोस्',
+  loadFailed: 'स्टोरेज सेटिङ लोड गर्न सकिएन।',
+  readOnly: 'अहिले स्टोरेज परिवर्तन गर्न सकिँदैन।',
+
+  cards: {
+    connectTitle: 'तपाईंका फाइलहरू PasalManager ले राखेको छ।',
+    connectLine1: 'सामानका फोटो र भिडियो आफ्नै खातामा राख्न आफ्नो Cloudflare R2 बकेट जोड्नुहोस्।',
+    connectLine2: 'Cloudflare ले १० GB सित्तैमा दिन्छ; त्यसभन्दा माथिको बिल Cloudflare ले सिधै तपाईंलाई पठाउँछ।',
+    connectedTitle: 'नयाँ अपलोडहरू तपाईंको बकेट {{bucket}} मा जान्छन्।',
+    offTitle: 'सेभ गरिएको तर बन्द छ। नयाँ अपलोडहरू PasalManager स्टोरेजमा जान्छन्।',
+    offSwitch: 'नयाँ अपलोड मेरो बकेटमा पठाउनुहोस्',
+    offSwitchHint: 'खोल्नुअघि तपाईंका की जाँचिन्छन्।',
+    failingTitle: 'तपाईंको बकेटले पछिल्लो फाइल लिएन: {{error}}',
+    failingTitleNoReason: 'तपाईंको बकेटले पछिल्लो फाइल लिएन।',
+    failingLine: 'यो नमिलेसम्म फाइलहरू PasalManager स्टोरेजमा जान्छन्।',
+    bucket: 'बकेट',
+    publicLink: 'सार्वजनिक लिङ्क',
+    keyEnds: 'Access Key ID को अन्त्य …{{last}}',
+  },
+
+  actions: {
+    connect: 'मेरो R2 बकेट जोड्नुहोस्',
+    testAgain: 'फेरि जाँच्नुहोस्',
+    testing: 'जाँच्दै…',
+    refreshUsage: 'प्रयोग भएको ठाउँ फेरि गन्नुहोस्',
+    counting: 'फाइल गन्दै…',
+    edit: 'सम्पादन',
+    disconnect: 'छुटाउनुहोस्',
+  },
+
+  usage: {
+    title: 'प्रयोग भएको ठाउँ',
+    ofFree: 'सित्तैको {{free}} मध्ये {{used}}',
+    atLeastOfFree: 'सित्तैको {{free}} मध्ये कम्तीमा {{used}}',
+    files: '{{count}} फाइल',
+    atLeastFiles: 'कम्तीमा {{count}} फाइल',
+    counted: '{{when}} मा गनिएको',
+    countedFromUploads: 'जोडेदेखिका अपलोडबाट गनिएको',
+    near: 'सित्तैको १० GB नजिक पुग्यो।',
+    over: 'सित्तैको १० GB नाघ्यो। थप ठाउँको बिल Cloudflare ले तपाईंको खातामा पठाउँछ (महिनाको प्रति GB करिब USD 0.015)।',
+    partial: 'बकेटमा १,००,००० भन्दा बढी फाइल भएकाले केही भाग मात्र गनियो।',
+    refreshed: 'प्रयोग भएको ठाउँ अद्यावधिक भयो।',
+  },
+
+  check: {
+    ok: 'तपाईंको बकेटले काम गर्छ।',
+    failed: 'तपाईंको बकेटले जाँच अस्वीकार गर्‍यो: {{error}}',
+    failedNoReason: 'तपाईंको बकेटले जाँच अस्वीकार गर्‍यो।',
+    publicChecking: 'सार्वजनिक लिङ्क जाँच्दै…',
+    publicOk: 'सार्वजनिक लिङ्कले काम गर्छ ✓',
+    publicFailed: 'फाइल सेभ भयो, तर सार्वजनिक लिङ्कले खोल्दैन। बकेटको Public access खोल्नुहोस् (custom domain वा r2.dev) र सार्वजनिक लिङ्क जाँच्नुहोस्।',
+  },
+
+  form: {
+    connectTitle: 'आफ्नो R2 बकेट जोड्नुहोस्',
+    editTitle: 'आफ्नो R2 बकेट सम्पादन',
+    accountId: 'Account ID',
+    accountIdHelp: "Cloudflare dashboard → R2 → दायाँ पट्टि 'Account ID' (३२ अक्षर)।",
+    bucket: 'बकेटको नाम',
+    bucketHelp: 'यो पसलका लागि बनाएको बकेट, जस्तै kangaroo-media।',
+    publicBaseUrl: 'सार्वजनिक लिङ्क',
+    publicBaseUrlHelp: 'R2 → तपाईंको बकेट → Settings → Public access। आफ्नो custom domain (सिफारिस, जस्तै https://media.yourshop.com) वा https://pub-….r2.dev लिङ्क प्रयोग गर्नुहोस्।',
+    accessKeyId: 'Access Key ID',
+    secretAccessKey: 'Secret Access Key',
+    keysHelp: 'R2 → Manage API tokens → Create token → Object Read & Write अनुमति, यही बकेटमा सीमित। दुवै की कपी गर्नुहोस्; Cloudflare ले secret एक पटक मात्र देखाउँछ।',
+    savedEndsIn: 'सेभ गरिएको, अन्त्य …{{last}}',
+    savedSecret: 'सेभ गरिएको (लुकाइएको)',
+    advanced: 'थप सेटिङ',
+    jurisdiction: 'Jurisdiction',
+    jurisdictionHelp: 'jurisdiction सहित बनाइएका बकेटका लागि मात्र। धेरैजसो पसलले Default प्रयोग गर्छन्।',
+    jurisdictions: {
+      default: 'Default',
+      eu: 'EU',
+      fedramp: 'FedRAMP',
+    },
+    keyPrefix: 'फोल्डर',
+    keyPrefixHelp: 'बकेटभित्र फाइल राखिने फोल्डर।',
+    required: '{{field}} भर्नुहोस्।',
+    submit: 'जाँचेर जोड्नुहोस्',
+    testing: 'तपाईंको बकेट जाँच्दै…',
+    cancel: 'रद्द गर्नुहोस्',
+    close: 'बन्द गर्नुहोस्',
+    connected: 'जोडियो। नयाँ अपलोडहरू तपाईंको बकेटमा जान्छन्।',
+    savedOff: 'सेटिङ बन्द अवस्थामा सेभ भयो। Cloudflare ले भनेको बाकस मिलाएर फेरि "जाँचेर जोड्नुहोस्" थिच्नुहोस्।',
+  },
+
+  guide: {
+    title: 'Cloudflare मा कसरी मिलाउने',
+    step1: 'पसलको Cloudflare खातामा (वेबसाइट राखिएको खाता) साइन इन गर्नुहोस् → R2 → Create bucket (पसलको नाममा, location Automatic)।',
+    step2: 'Bucket → Settings → Public access: custom domain जोड्नुहोस् (जस्तै media.yourshop.com, चलिरहेको पसलका लागि उत्तम) वा r2.dev लिङ्क खोल्नुहोस् (जाँचका लागि ठीक; Cloudflare ले यसको गति सीमित गर्छ)।',
+    step3: 'R2 → Manage API tokens → Create API token → Object Read & Write → यही बकेटमा मात्र → Create। Access Key ID र Secret Access Key कपी गर्नुहोस्।',
+    step4: 'R2 overview पेजबाट Account ID कपी गर्नुहोस्।',
+    step5: 'सबै यहाँ टाँस्नुहोस् र "जाँचेर जोड्नुहोस्" थिच्नुहोस्।',
+  },
+
+  disconnect: {
+    title: 'बकेट छुटाउने?',
+    body: 'नयाँ अपलोडहरू फेरि PasalManager स्टोरेजमा जान्छन्। बकेटमा भएका फाइलहरू त्यहीँ रहन्छन्, र बकेट सार्वजनिक रहेसम्म सामानमा देखिइरहन्छन्। केही पनि मेटिँदैन।',
+    confirm: 'छुटाउनुहोस्',
+    done: 'छुटाइयो। नयाँ अपलोडहरू PasalManager स्टोरेजमा जान्छन्।',
+  },
+
+  switchOn: {
+    done: 'खुल्यो। नयाँ अपलोडहरू तपाईंको बकेटमा जान्छन्।',
+  },
+
+  uploadFailed: {
+    title: 'तपाईंको आफ्नै स्टोरेजले यो फाइल लिएन।',
+    checkStorage: 'स्टोरेज जाँच्नुहोस्',
+  },
+};
