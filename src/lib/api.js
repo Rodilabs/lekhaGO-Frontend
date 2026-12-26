@@ -157,6 +157,18 @@ export function getApiCacheSnapshot() {
   };
 }
 
+export const SELLER_STORAGE_FAILED = "SELLER_STORAGE_FAILED";
+export const SELLER_STORAGE_FAILED_EVENT = "mms:seller-storage-failed";
+
+function notifySellerStorageFailed(message) {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  try {
+    window.dispatchEvent(new CustomEvent(SELLER_STORAGE_FAILED_EVENT, { detail: { message } }));
+  } catch {
+    // An old browser without CustomEvent just shows the screen's own message.
+  }
+}
+
 function handleInactiveUser(message) {
   clearApiCache();
   clearSession();
@@ -308,6 +320,12 @@ async function request(path, options = {}, config = {}) {
           path,
           businessId,
         };
+
+        // The shop's own storage bucket refused an upload. The screen still
+        // shows the message; this lets the app offer a "Check storage" link.
+        if (res.status === 502 && payload?.code === SELLER_STORAGE_FAILED) {
+          notifySellerStorageFailed(message);
+        }
 
         if (res.status === 403 && INACTIVE_USER_REGEX.test(message)) {
           error.inactiveUser = true;
