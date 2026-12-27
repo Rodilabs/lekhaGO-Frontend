@@ -1000,7 +1000,7 @@ export default function Sales() {
     actions.push(
       { label: 'View Bill', icon: FileText, onClick: () => openSaleBill(sale, false) },
       { label: 'Print Bill', icon: Printer, onClick: () => openSaleBill(sale, false) },
-      { label: 'Print Thermal', icon: Printer, onClick: () => openSaleBill(sale, true) },
+      { label: 'Print Thermal', icon: Printer, onClick: () => openSaleBill(sale, true, { autoPrint: true }) },
     );
 
     if (canManageSales && locked && !cancelled) {
@@ -1125,12 +1125,12 @@ export default function Sales() {
     setPayError('');
   };
 
-  const openSaleBill = async (sale, thermal = false) => {
+  const openSaleBill = async (sale, thermal = false, { autoPrint = false } = {}) => {
     try {
       const full = await api.getSale(sale.id);
-      setSaleInvoice({ sale: full, initialThermal: thermal });
+      setSaleInvoice({ sale: full, initialThermal: thermal, autoPrint: thermal && autoPrint });
     } catch {
-      setSaleInvoice({ sale, initialThermal: thermal });
+      setSaleInvoice({ sale, initialThermal: thermal, autoPrint: thermal && autoPrint });
     }
   };
 
@@ -2087,6 +2087,8 @@ export default function Sales() {
           money={money}
           t={t}
           initialThermal={saleInvoice.initialThermal}
+          autoPrint={Boolean(saleInvoice.autoPrint)}
+          onAutoPrinted={saleInvoice.autoPrint ? () => setSaleInvoice(null) : undefined}
           showPaymentHistory
           onClose={() => setSaleInvoice(null)}
           onReprinted={(updated) => {

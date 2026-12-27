@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { Dialog } from '../ui/Dialog.tsx';
+import ReceiptPrinterButton from '../print/ReceiptPrinterButton.jsx';
 import Notice from '../ui/Notice.jsx';
 import PaymentMethodFields from '../form/PaymentMethodFields.jsx';
 import NoteTextarea from '../form/NoteTextarea.jsx';
@@ -99,6 +100,10 @@ export default function QuickPosCheckoutDialog({
       title={t('quickPos.confirmSale')}
       footer={
           <div className="flex w-full flex-col gap-2 sm:flex-row">
+          <ReceiptPrinterButton
+            compact
+            className="btn-ghost h-12 justify-center rounded-[18px]"
+          />
           <button
             type="button"
             className="btn-secondary h-12 w-full justify-center rounded-[18px] sm:w-auto sm:min-w-[10rem]"
