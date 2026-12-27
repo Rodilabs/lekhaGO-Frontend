@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Notice from '@/components/ui/Notice';
 import StoreWebsitePanel from '@/components/onlineStore/StoreWebsitePanel.jsx';
 import StorePaymentsPanel from '@/components/onlineStore/StorePaymentsPanel.jsx';
 import StoreBrandsPanel from '@/components/onlineStore/StoreBrandsPanel.jsx';
 import StoreCategoriesPanel from '@/components/onlineStore/StoreCategoriesPanel.jsx';
 import StorefrontContentPanel from '@/components/onlineStore/content/StorefrontContentPanel.jsx';
+import StoragePanel from '@/components/onlineStore/storage/StoragePanel.jsx';
+import { STORAGE_SECTION } from '@/lib/onlineStore/storage.js';
 import { confirmLeave } from '@/lib/onlineStore/unsavedGuard.js';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n.jsx';
@@ -16,7 +19,7 @@ import {
   storefrontToForm,
 } from '@/lib/onlineStore/access.js';
 
-const SECTIONS = ['website', 'content', 'payments', 'brands', 'categories'];
+const SECTIONS = ['website', 'content', 'payments', 'brands', 'categories', STORAGE_SECTION];
 const FORM_SECTIONS = ['website', 'payments'];
 
 /**
@@ -33,7 +36,15 @@ export default function OnlineStoreSettings({
   businessPhone = '',
 }) {
   const { t } = useI18n();
-  const [section, setSection] = useState('website');
+  const [searchParams] = useSearchParams();
+  // "Check storage" links open straight at Storage (owners only).
+  const [section, setSection] = useState(() => (
+    isOwner && searchParams.get('section') === STORAGE_SECTION ? STORAGE_SECTION : 'website'
+  ));
+  const requestedSection = searchParams.get('section');
+  useEffect(() => {
+    if (isOwner && requestedSection === STORAGE_SECTION) setSection(STORAGE_SECTION);
+  }, [isOwner, requestedSection]);
   const [form, setForm] = useState(null);
   const [savedForm, setSavedForm] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -97,7 +108,9 @@ export default function OnlineStoreSettings({
 
   const showContent = contentEnabled && !contentHidden;
   const sections = SECTIONS.filter((key) => (
-    key === 'content' ? showContent : FORM_SECTIONS.includes(key) || canViewCatalog
+    key === 'content' ? showContent
+      : key === STORAGE_SECTION ? isOwner
+        : FORM_SECTIONS.includes(key) || canViewCatalog
   ));
 
   const openSection = (key) => {
@@ -135,7 +148,9 @@ export default function OnlineStoreSettings({
                 : 'border-secondary-200 text-secondary-600 hover:border-primary/60 dark:border-slate-700 dark:text-secondary-300'
             }`}
           >
-            {key === 'content' ? t('storefrontContent.tab') : t(`onlineOrders.store.tabs.${key}`)}
+            {key === 'content' ? t('storefrontContent.tab')
+              : key === STORAGE_SECTION ? t('storeStorage.tab')
+                : t(`onlineOrders.store.tabs.${key}`)}
           </button>
         ))}
       </div>
@@ -195,6 +210,7 @@ export default function OnlineStoreSettings({
 
       {section === 'brands' && canViewCatalog ? <StoreBrandsPanel canManage={canManageCatalog} /> : null}
       {section === 'categories' && canViewCatalog ? <StoreCategoriesPanel canManage={canManageCatalog} /> : null}
+      {section === STORAGE_SECTION && isOwner ? <StoragePanel /> : null}
     </div>
   );
 }

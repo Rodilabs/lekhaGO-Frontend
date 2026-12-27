@@ -17,6 +17,7 @@ import { buildSettingsTabPath, ORDER_ATTRIBUTES_SETTINGS_TAB, SUBSCRIPTION_SETTI
 import { broadcastStaleData, useSSE } from '../hooks/useSSE';
 import { APP_REFRESH_EVENT } from '../lib/pwa';
 import StudentsRoute from '../components/students/StudentsRoute.jsx';
+import SellerStorageFailedNotice from '../components/onlineStore/storage/SellerStorageFailedNotice.jsx';
 import { hasOnlineStoreAddon } from '../lib/onlineStore/access.js';
 import {
   canUseHotelApis,
@@ -495,6 +496,7 @@ export default function AppShell() {
       </div>
       <MobileNav />
       <PullToRefresh onRefresh={handlePullRefresh} />
+      <SellerStorageFailedNotice enabled={role === 'owner' && onlineStoreEnabled} />
     </div>
   );
 }
