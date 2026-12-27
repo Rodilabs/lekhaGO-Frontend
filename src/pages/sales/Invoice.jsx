@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Share2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useBusinessSettings } from '../../lib/business/businessSettings';
@@ -8,7 +8,9 @@ import InvoiceHeader from '../../components/layout/InvoiceHeader';
 import Notice from '../../components/ui/Notice';
 import { formatCurrency } from '../../lib/money/currency';
 import { getCreatorDisplayName } from '../../lib/records';
-import { printElement, printThermalReceipt } from '../../lib/print/print';
+import { printElement } from '../../lib/print/print';
+import ReceiptPrinterButton from '../../components/print/ReceiptPrinterButton.jsx';
+import useReceiptPrint from '../../components/print/useReceiptPrint.js';
 import dayjs, { formatMaybeDate } from '../../lib/dates/datetime';
 import ThermalReceipt from '../../components/print/ThermalReceipt';
 import DateDisplay from '../../components/form/DateDisplay.jsx';
@@ -32,6 +34,9 @@ export default function Invoice() {
   const { settings: biz } = useBusinessSettings();
   const printRef = useRef(null);
   const thermalPrintRef = useRef(null);
+  const printReceipt = useReceiptPrint();
+  const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     const loader = type === 'sales' ? api.getSale : api.getPurchase;
@@ -72,9 +77,28 @@ export default function Invoice() {
   };
 
   const handlePrintThermal = async () => {
-    printThermalReceipt(thermalPrintRef.current);
+    const result = await printReceipt(thermalPrintRef.current, { invoiceNo: record?.invoiceNo || '' });
     await trackReprintAfterPrint();
+    return result;
   };
+
+  // `?thermal=1&autoprint=1` (the "Print Thermal Receipt" buttons) prints once
+  // the bill has loaded. When it went straight to the receipt printer, go back
+  // to where the person came from, ready for the next bill.
+  const wantsAutoPrint = isThermalView && searchParams.get('autoprint') === '1';
+  const autoPrintDoneRef = useRef(false);
+  const handlePrintThermalRef = useRef(handlePrintThermal);
+  handlePrintThermalRef.current = handlePrintThermal;
+  useEffect(() => {
+    if (!wantsAutoPrint || !record || autoPrintDoneRef.current) return undefined;
+    const frame = window.requestAnimationFrame(async () => {
+      if (autoPrintDoneRef.current) return;
+      autoPrintDoneRef.current = true;
+      const result = await handlePrintThermalRef.current();
+      if (result?.mode === 'direct' && location.key !== 'default') navigate(-1);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [wantsAutoPrint, record, location.key, navigate]);
 
   const handleShare = async () => {
     if (navigator.share) {
@@ -153,8 +177,9 @@ const partyName = isSale
             <Share2 size={15} className="shrink-0" />
             Share
           </button>
+          {isThermalView ? <ReceiptPrinterButton className="btn-secondary" /> : null}
           {isThermalView ? (
-            <button className="btn-primary" type="button" onClick={handlePrintThermal}>
+            <button className="btn-primary" type="button" onClick={() => handlePrintThermal()}>
               Print Thermal
             </button>
           ) : (

@@ -741,7 +741,7 @@ export default function CashierBilling() {
                   Print A4 Receipt
                 </Link>
                 <Link
-                  to={`/app/invoice/sales/${successState.id}?thermal=1`}
+                  to={`/app/invoice/sales/${successState.id}?thermal=1&autoprint=1`}
                   className="btn-secondary w-full justify-center gap-2 rounded-xl py-3 text-sm font-semibold bg-secondary-100 text-secondary-900 hover:bg-secondary-200"
                 >
                   <Printer size={16} />
@@ -1041,7 +1041,7 @@ export default function CashierBilling() {
                     Print A4 Receipt
                   </Link>
                   <Link
-                    to={`/app/invoice/sales/${successState.id}?thermal=1`}
+                    to={`/app/invoice/sales/${successState.id}?thermal=1&autoprint=1`}
                     className="btn-secondary w-full justify-center gap-2 rounded-xl py-3 text-sm font-semibold bg-secondary-100 text-secondary-900 hover:bg-secondary-200"
                   >
                     <Printer size={16} />

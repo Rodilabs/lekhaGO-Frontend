@@ -80,19 +80,21 @@ export function canPrintDirect() {
   return support.usb || support.bluetooth || support.serial;
 }
 
-export function readSavedPrinter() {
+// `savedKey` lets a second printer (the receipt printer) be remembered apart
+// from the label printer. Leaving it out keeps the label printer's key.
+export function readSavedPrinter({ savedKey = SAVED_KEY } = {}) {
   try {
-    const saved = JSON.parse(window.localStorage.getItem(SAVED_KEY) || 'null');
+    const saved = JSON.parse(window.localStorage.getItem(savedKey) || 'null');
     return saved && typeof saved === 'object' ? saved : null;
   } catch {
     return null;
   }
 }
 
-function savePrinter(info) {
+function savePrinter(info, savedKey = SAVED_KEY) {
   try {
-    if (info) window.localStorage.setItem(SAVED_KEY, JSON.stringify(info));
-    else window.localStorage.removeItem(SAVED_KEY);
+    if (info) window.localStorage.setItem(savedKey, JSON.stringify(info));
+    else window.localStorage.removeItem(savedKey);
   } catch {
     // Remembering the printer is optional.
   }
@@ -551,7 +553,7 @@ async function openSerial(port) {
  * Asks the person to pick a printer. Must run straight from a click.
  * `type` is 'usb', 'bluetooth' or 'serial'.
  */
-export async function connectLabelPrinter(type) {
+export async function connectLabelPrinter(type, { savedKey = SAVED_KEY } = {}) {
   let connection;
   try {
     if (type === 'usb') {
@@ -575,7 +577,7 @@ export async function connectLabelPrinter(type) {
     if (error?.name === 'NotFoundError' || error?.name === 'AbortError') return null;
     throw error?.code ? error : printerError('connectFailed', error);
   }
-  savePrinter(connection.info);
+  savePrinter(connection.info, savedKey);
   return connection;
 }
 
@@ -583,8 +585,8 @@ export async function connectLabelPrinter(type) {
  * Reconnects to the printer used last time without asking, when the browser
  * still allows it (USB and serial do; Bluetooth needs a tap each visit).
  */
-export async function reconnectLabelPrinter() {
-  const saved = readSavedPrinter();
+export async function reconnectLabelPrinter({ savedKey = SAVED_KEY } = {}) {
+  const saved = readSavedPrinter({ savedKey });
   if (!saved) return null;
   try {
     if (saved.type === 'usb' && navigator.usb?.getDevices) {
@@ -616,8 +618,8 @@ export async function reconnectLabelPrinter() {
   return null;
 }
 
-export async function forgetLabelPrinter(connection) {
-  savePrinter(null);
+export async function forgetLabelPrinter(connection, { savedKey = SAVED_KEY } = {}) {
+  savePrinter(null, savedKey);
   await connection?.close?.();
 }
 

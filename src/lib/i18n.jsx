@@ -6,6 +6,7 @@ import { openingCashEn, openingCashNe } from './finance/openingCashStrings.js';
 import { priceCheckEn, priceCheckNe } from './inventory/priceCheckStrings.js';
 import { storefrontContentEn, storefrontContentNe } from './onlineStore/contentStrings.js';
 import { storeStorageEn, storeStorageNe } from './onlineStore/storageStrings.js';
+import { receiptPrinterEn, receiptPrinterNe } from './print/receiptPrinterStrings.js';
 
 const dictionaries = {
   en: {
@@ -3143,6 +3144,7 @@ const dictionaries = {
     priceCheck: priceCheckEn,
     storefrontContent: storefrontContentEn,
     storeStorage: storeStorageEn,
+    receiptPrinter: receiptPrinterEn,
   },
   ne: {
     locale: 'नेपाली',
@@ -6222,6 +6224,7 @@ const dictionaries = {
     priceCheck: priceCheckNe,
     storefrontContent: storefrontContentNe,
     storeStorage: storeStorageNe,
+    receiptPrinter: receiptPrinterNe,
   },
 };
 

@@ -241,7 +241,7 @@ export default function QuickPos() {
   const queryCheckout = searchParams.get("checkout") || "";
 
   const { t } = useI18n();
-  const { showError } = useSnackbar();
+  const { showError, showSuccess } = useSnackbar();
   const { businessId, user, canViewFeature, canManageFeature } = useAuth();
   const canViewSales = canViewFeature("sales");
   const canManageInventory = canManageFeature("inventory");
@@ -1339,12 +1339,44 @@ export default function QuickPos() {
     }
   };
 
-  const openSaleBill = async (saleId, thermal = false) => {
+  const openSaleBill = async (saleId, thermal = false, { autoPrint = false } = {}) => {
     try {
       const full = await api.getSale(saleId);
-      setSaleInvoice({ sale: full, initialThermal: thermal });
+      setSaleInvoice({ sale: full, initialThermal: thermal, autoPrint: thermal && autoPrint });
     } catch {
       setSaleInvoice({ sale: { id: saleId, invoiceNo: successState?.invoiceNo }, initialThermal: thermal });
+    }
+  };
+
+  // Save & print: load the saved bill and print the thermal receipt at once.
+  // If the bill cannot be loaded, the usual "sale recorded" box shows instead.
+  const printSavedSale = async (nextSuccessState) => {
+    try {
+      const full = await api.getSale(nextSuccessState.id);
+      setSaleInvoice({ sale: full, initialThermal: true, autoPrint: true });
+    } catch {
+      setSuccessState(nextSuccessState);
+    }
+  };
+
+  const handleAutoPrinted = (result) => {
+    const printed = saleInvoice?.sale;
+    setSaleInvoice(null);
+    // Same as closing the "sale recorded" box: back to orders or billing when
+    // the sale was started from there.
+    handleSuccessClose();
+    if (result?.mode === "direct" && printed?.id) {
+      showSuccess({
+        title: printed.invoiceNo
+          ? t("receiptPrinter.sent", { invoice: printed.invoiceNo })
+          : t("receiptPrinter.sentNoNumber"),
+        action: {
+          label: t("receiptPrinter.viewBill"),
+          onClick: () => openSaleBill(printed.id, false),
+        },
+      });
+    } else if (result?.error) {
+      showError(t("receiptPrinter.fallback"));
     }
   };
 
@@ -1571,16 +1603,20 @@ export default function QuickPos() {
 
       invalidateProducts();
       setSuggestedInvoiceNo(nextSequences?.nextSaleInvoiceNo || "");
+      const nextSuccessState = {
+        id: created?.id || "",
+        invoiceNo:
+          created?.invoiceNo || manualInvoiceNo || suggestedInvoiceNo,
+        total: totals.grandTotal,
+        action: nextAction,
+      };
       if (isTablesEnabled && nextAction === "save") {
         setSuccessState(null);
+      } else if (nextAction === "print" && nextSuccessState.id) {
+        setSuccessState(null);
+        printSavedSale(nextSuccessState);
       } else {
-        setSuccessState({
-          id: created?.id || "",
-          invoiceNo:
-            created?.invoiceNo || manualInvoiceNo || suggestedInvoiceNo,
-          total: totals.grandTotal,
-          action: nextAction,
-        });
+        setSuccessState(nextSuccessState);
       }
       resetSaleFlow();
     } catch (error) {
@@ -3004,7 +3040,7 @@ export default function QuickPos() {
                 className="btn-secondary h-14 w-full justify-center rounded-[22px] text-base bg-secondary-100 text-secondary-900 hover:bg-secondary-200"
                 onClick={() => {
                   setSuccessState(null);
-                  openSaleBill(successState.id, true);
+                  openSaleBill(successState.id, true, { autoPrint: true });
                 }}
               >
                 Print Thermal Receipt
@@ -3036,6 +3072,9 @@ export default function QuickPos() {
           money={money}
           t={t}
           initialThermal={saleInvoice.initialThermal}
+          autoPrint={Boolean(saleInvoice.autoPrint)}
+          onAutoPrinted={saleInvoice.autoPrint ? handleAutoPrinted : undefined}
+          autoPrintNotify={false}
           onClose={() => setSaleInvoice(null)}
           onReprinted={(updated) => {
             if (updated) setSaleInvoice((cur) => (cur ? { ...cur, sale: updated } : cur));
