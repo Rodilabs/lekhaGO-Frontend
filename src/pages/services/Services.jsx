@@ -79,6 +79,8 @@ import {
   normalizeAttachmentUrls,
   normalizeServiceOrder,
 } from "./serviceOrderUtils.js";
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 const STATUS_STEPS = [
   {
@@ -1129,7 +1131,16 @@ export default function Services() {
   };
 
   // ── Submit ──
-  const handleSubmit = async (e) => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const handleSubmit = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => handleSubmitOnce(...args));
+  };
+  const handleSubmitOnce = async (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (!canManageServices) {
@@ -1294,10 +1305,10 @@ export default function Services() {
         await api.updateService(editingId, payload);
       } else {
         const creatorValue = getCurrentCreatorValue(user);
-        const created = await api.createService({
+        const created = await saveWithDraftKey((idempotencyKey) => api.createService({
           ...payload,
           ...(creatorValue ? { createdBy: creatorValue } : {}),
-        });
+        }, { idempotencyKey }));
         setSuggestedOrderNo(created?.orderNo || "");
       }
       useProductStore.getState().invalidate();
@@ -1372,7 +1383,12 @@ export default function Services() {
     setPayError("");
   };
 
-  const handleRecordPayment = async (e) => {
+  const [runPaymentOnce, paymentOnceBusy] = useSubmitOnce();
+  const handleRecordPayment = (...args) => {
+    args[0]?.preventDefault?.();
+    return runPaymentOnce(() => handleRecordPaymentOnce(...args));
+  };
+  const handleRecordPaymentOnce = async (e) => {
     e.preventDefault();
     if (!canManageServices) {
       setPayError(t("staffManagement.permissionError"));
@@ -1773,6 +1789,7 @@ export default function Services() {
         editLoading={editLoading}
         formScrollRef={formScrollRef}
         handleSubmit={handleSubmit}
+        saving={saveOnceBusy}
         showDetailsStep={showDetailsStep}
         showItemsStep={showItemsStep}
         showPaymentStep={showPaymentStep}
@@ -2050,7 +2067,7 @@ export default function Services() {
                 >
                   {t("common.cancel")}
                 </button>
-                <button type="submit" className="btn-primary flex-1">
+                <button type="submit" className="btn-primary flex-1" disabled={paymentOnceBusy}>
                   Record Payment
                 </button>
               </div>

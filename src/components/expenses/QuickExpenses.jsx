@@ -20,6 +20,8 @@ import {
   requiresBankSelection,
 } from "../../lib/money/payments";
 import { usePurchaseStore } from "../../stores/purchases";
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 function makeEmptyLine() {
   return {
@@ -128,7 +130,16 @@ export default function QuickExpenseForm({
     setNewCategoryName("");
   };
 
-  const handleQuickExpenseSubmit = async (event) => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const handleQuickExpenseSubmit = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => handleQuickExpenseSubmitOnce(...args));
+  };
+  const handleQuickExpenseSubmitOnce = async (event) => {
     event.preventDefault();
 
     if (!canManageQuickExpenses) {
@@ -255,7 +266,7 @@ export default function QuickExpenseForm({
         }),
       };
 
-      await api.createPurchase(payload);
+      await saveWithDraftKey((idempotencyKey) => api.createPurchase(payload, { idempotencyKey }));
       resetForm();
 
       if (onSaved) {
@@ -591,9 +602,9 @@ export default function QuickExpenseForm({
             <button
               type="submit"
               className="btn-primary w-full sm:w-auto"
-              disabled={quickSaving || quickGrandTotal <= 0}
+              disabled={quickSaving || saveOnceBusy || quickGrandTotal <= 0}
             >
-              {quickSaving ? t("common.saving") : t("quickEntry.recordExpense")}
+              {quickSaving || saveOnceBusy ? t("common.saving") : t("quickEntry.recordExpense")}
             </button>
           </div>
         </div>

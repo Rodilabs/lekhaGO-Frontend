@@ -39,6 +39,10 @@ const INACTIVE_USER_REGEX = /user is inactive/i;
 const SESSION_EXPIRED_MESSAGE = "Your session expired. Please log in again.";
 const responseCache = new Map();
 const inflightRequests = new Map();
+// Writes on their way, by method + shop + path + body. The same POST sent
+// again before the first answers (a double click, two taps on a slow
+// connection) gets the first one's answer instead of saving a second copy.
+const inflightWrites = new Map();
 const tagIndex = new Map();
 
 const CACHE_TTL = {
@@ -294,6 +298,15 @@ async function request(path, options = {}, config = {}) {
     return inflightRequests.get(cacheKey);
   }
 
+  const writeKey =
+    method === "POST" && typeof options.body === "string"
+      ? `${cacheKey}:${options.body}`
+      : "";
+  if (writeKey && inflightWrites.has(writeKey)) {
+    logApiEvent("dedupe-write", { method, path });
+    return inflightWrites.get(writeKey);
+  }
+
   logApiEvent("request", {
     method,
     path,
@@ -370,13 +383,46 @@ async function request(path, options = {}, config = {}) {
     })
     .finally(() => {
       inflightRequests.delete(cacheKey);
+      if (writeKey) inflightWrites.delete(writeKey);
     });
 
   if (cacheConfig.enabled) {
     inflightRequests.set(cacheKey, promise);
   }
+  if (writeKey) inflightWrites.set(writeKey, promise);
 
   return promise;
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const IN_PROGRESS_RETRIES = 6;
+const IN_PROGRESS_WAIT_MS = 1500;
+
+/**
+ * POST that creates a bill or a payment. With `idempotencyKey` the server
+ * saves it once however often it arrives: a repeat gets the first answer
+ * back. While the first is still going through the server answers
+ * REQUEST_IN_PROGRESS, so wait and ask again (safe, the key stops a
+ * second save).
+ */
+async function keyedPost(path, data, idempotencyKey, config = {}) {
+  const options = {
+    method: "POST",
+    body: JSON.stringify(data),
+    ...(idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {}),
+  };
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await request(path, options, config);
+    } catch (error) {
+      const stillRunning =
+        idempotencyKey &&
+        error?.status === 409 &&
+        error?.payload?.code === "REQUEST_IN_PROGRESS";
+      if (!stillRunning || attempt >= IN_PROGRESS_RETRIES) throw error;
+      await wait(IN_PROGRESS_WAIT_MS);
+    }
+  }
 }
 
 function buildListPath(path, params = {}) {
@@ -1164,10 +1210,11 @@ export const api = {
       mutationConfig([detailTags("unit", id), "units", "products"]),
     ),
 
-  createPurchase: (data) =>
-    request(
+  createPurchase: (data, { idempotencyKey } = {}) =>
+    keyedPost(
       "/api/purchases",
-      { method: "POST", body: JSON.stringify(data) },
+      data,
+      idempotencyKey,
       mutationConfig([
         "purchases",
         "products",
@@ -1248,10 +1295,11 @@ export const api = {
       ]),
     ),
 
-  createSale: (data) =>
-    request(
+  createSale: (data, { idempotencyKey } = {}) =>
+    keyedPost(
       "/api/sales",
-      { method: "POST", body: JSON.stringify(data) },
+      data,
+      idempotencyKey,
       mutationConfig([
         "sales",
         "products",
@@ -1338,10 +1386,11 @@ export const api = {
       ]),
     ),
 
-  createService: (data) =>
-    request(
+  createService: (data, { idempotencyKey } = {}) =>
+    keyedPost(
       "/api/services",
-      { method: "POST", body: JSON.stringify(data) },
+      data,
+      idempotencyKey,
       mutationConfig([
         "services",
         "products",
@@ -1621,10 +1670,11 @@ export const api = {
       params,
       listCache(["party-transactions", "party-statements"], CACHE_TTL.short),
     ),
-  createPartyTransaction: (data) =>
-    request(
+  createPartyTransaction: (data, { idempotencyKey } = {}) =>
+    keyedPost(
       "/api/party-transactions",
-      { method: "POST", body: JSON.stringify(data) },
+      data,
+      idempotencyKey,
       mutationConfig([
         "party-transactions",
         "parties",

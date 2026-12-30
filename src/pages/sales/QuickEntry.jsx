@@ -20,6 +20,8 @@ import {
   resolveExpenseCategoryPayload,
   useExpenseCategories,
 } from '../../hooks/useExpenseCategories.js';
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 const QUICK_ENTRY_TABS = [
   { key: 'sale', icon: CircleDollarSign },
@@ -113,7 +115,16 @@ export default function QuickEntry() {
     };
   })();
 
-  const submitInstantEntry = async () => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const submitInstantEntry = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => submitInstantEntryOnce(...args));
+  };
+  const submitInstantEntryOnce = async () => {
     if (submitting) return;
     if (!businessId) {
       setStatus({ type: 'error', message: t('errors.businessIdRequired') });
@@ -164,7 +175,7 @@ export default function QuickEntry() {
           selectedCategoryLabel ||
           t('purchases.expense');
         const notes = form.notes.trim();
-        await api.createPurchase({
+        await saveWithDraftKey((idempotencyKey) => api.createPurchase({
           entryType: 'expense',
           partyId: selectedParty?.id || null,
           partyName: selectedParty?.name || categoryName,
@@ -198,7 +209,7 @@ export default function QuickEntry() {
               itemType: 'expense',
             },
           ],
-        });
+        }, { idempotencyKey }));
 
         setSuccessState({
           title: t('quickEntry.expenseRecordedTitle'),
@@ -213,7 +224,7 @@ export default function QuickEntry() {
           actionLabel: t('quickEntry.viewExpenses'),
         });
       } else {
-        await api.createPartyTransaction({
+        await saveWithDraftKey((idempotencyKey) => api.createPartyTransaction({
           partyId: selectedParty.id,
           direction: activeTab === 'payment_in' ? 'receive' : 'give',
           amount,
@@ -222,7 +233,7 @@ export default function QuickEntry() {
             { paymentMethod: form.paymentMethod, bankId: form.bankId, paymentNote: form.paymentNote },
             { noteKey: 'note' },
           ),
-        });
+        }, { idempotencyKey }));
 
         setSuccessState({
           title: activeTab === 'payment_in'
@@ -444,7 +455,8 @@ export default function QuickEntry() {
               expression={expression}
               onExpressionChange={setExpression}
               onConfirm={submitInstantEntry}
-              submitLabel={submitting ? t('common.saving') : recordLabel}
+              submitLabel={submitting || saveOnceBusy ? t('common.saving') : recordLabel}
+              busy={submitting || saveOnceBusy}
               helperText={helperText}
             />
           </div>

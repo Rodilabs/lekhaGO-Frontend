@@ -8,6 +8,8 @@ import { useI18n } from '@/lib/i18n.jsx';
 import { todayISODate } from '@/lib/dates/datetime';
 import { buildPaymentPayload, requiresBankSelection } from '@/lib/money/payments';
 import { getInstallmentDirection } from '@/lib/accounts/bills.js';
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 /**
  * The next installment on a bill with a party. It is saved the way the Parties
@@ -33,7 +35,16 @@ export default function ReceivePaymentDialog({ isOpen, onClose, billType, party,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
-  const handleSubmit = async (event) => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const handleSubmit = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => handleSubmitOnce(...args));
+  };
+  const handleSubmitOnce = async (event) => {
     event.preventDefault();
     if (saving) return;
     const value = Number(String(amount).replace(/,/g, ''));
@@ -48,13 +59,13 @@ export default function ReceivePaymentDialog({ isOpen, onClose, billType, party,
     setSaving(true);
     setError('');
     try {
-      const saved = await api.createPartyTransaction({
+      const saved = await saveWithDraftKey((idempotencyKey) => api.createPartyTransaction({
         partyId: party.id,
         direction,
         amount: value,
         txDate,
         ...buildPaymentPayload(payment, { noteKey: 'note' }),
-      });
+      }, { idempotencyKey }));
       onSaved?.(saved);
     } catch (err) {
       setError(err?.payload?.message || err?.message || t('accounts.common.noData'));
@@ -109,8 +120,8 @@ export default function ReceivePaymentDialog({ isOpen, onClose, billType, party,
           <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>
             {t('accounts.direct.cancel')}
           </button>
-          <button type="submit" className="btn-primary" disabled={saving}>
-            {saving ? t('accounts.payments.saving') : t('accounts.payments.save')}
+          <button type="submit" className="btn-primary" disabled={saving || saveOnceBusy}>
+            {saving || saveOnceBusy ? t('accounts.payments.saving') : t('accounts.payments.save')}
           </button>
         </div>
       </form>

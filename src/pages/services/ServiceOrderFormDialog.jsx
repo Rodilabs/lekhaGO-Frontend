@@ -57,6 +57,7 @@ export default function ServiceOrderFormDialog({
   handleHeaderChange,
   handlePartySearch,
   handleSubmit,
+  saving = false,
   hasDeliveryDate,
   highlightKey,
   header,
@@ -1032,9 +1033,9 @@ export default function ServiceOrderFormDialog({
                           <button
                             type="submit"
                             className="btn-primary w-full sm:w-auto"
-                            disabled={editLoading}
+                            disabled={editLoading || saving}
                           >
-                            {mobilePrimaryActionLabel}
+                            {saving ? t("common.saving") : mobilePrimaryActionLabel}
                             <Check size={14} className="ml-1.5 inline" />
                           </button>
                         )}

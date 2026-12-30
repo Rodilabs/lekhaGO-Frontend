@@ -51,6 +51,8 @@ import {
   getStockAvailabilityMessage,
   isAllStockExpired,
 } from '../../lib/inventory/stockAvailability.js';
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 const emptyItem = {
   productId: '',
@@ -886,7 +888,16 @@ export default function Sales() {
     }
   };
 
-  const handleSubmit = async (event) => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const handleSubmit = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => handleSubmitOnce(...args));
+  };
+  const handleSubmitOnce = async (event) => {
     event.preventDefault();
     if (!canManageSales) { setStatus({ type: 'error', message: t('staffManagement.permissionError') }); return; }
     if (savingSale) return;
@@ -962,7 +973,7 @@ export default function Sales() {
         await api.updateSale(editingId, payload);
         setStatus({ type: 'success', message: t('sales.messages.updated') });
       } else {
-        await api.createSale(createPayload);
+        await saveWithDraftKey((idempotencyKey) => api.createSale(createPayload, { idempotencyKey }));
         setStatus({ type: 'success', message: t('sales.messages.created') });
       }
       resetForm();
@@ -1134,7 +1145,12 @@ export default function Sales() {
     }
   };
 
-  const handleRecordPayment = async (e) => {
+  const [runPaymentOnce, paymentOnceBusy] = useSubmitOnce();
+  const handleRecordPayment = (...args) => {
+    args[0]?.preventDefault?.();
+    return runPaymentOnce(() => handleRecordPaymentOnce(...args));
+  };
+  const handleRecordPaymentOnce = async (e) => {
     e.preventDefault();
     if (!canManageSales) { setPayError(t('staffManagement.permissionError')); return; }
     const amount = Number(payAmount || 0);
@@ -1715,8 +1731,8 @@ export default function Sales() {
                 {t('common.continue')}
               </button>
             ) : (
-              <button className="btn-primary w-full sm:w-auto" type="submit" disabled={savingSale}>
-                {savingSale
+              <button className="btn-primary w-full sm:w-auto" type="submit" disabled={savingSale || saveOnceBusy}>
+                {savingSale || saveOnceBusy
                   ? t('common.saving')
                   : formMode === 'edit' ? t('sales.updateSale') : t('sales.saveSale')}
               </button>
@@ -2073,7 +2089,7 @@ export default function Sales() {
               </div>
               <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row">
                 <button type="button" className="btn-ghost flex-1" onClick={() => setPayDialog(null)}>{t('common.cancel')}</button>
-                <button type="submit" className="btn-primary flex-1">{t('sales.recordPayment') || 'Record Payment'}</button>
+                <button type="submit" className="btn-primary flex-1" disabled={paymentOnceBusy}>{t('sales.recordPayment') || 'Record Payment'}</button>
               </div>
             </form>
           </div>

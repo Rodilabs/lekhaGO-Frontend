@@ -68,6 +68,8 @@ import {
 import { getIrdReprintLabel, isIrdCancelled, isIrdLocked } from "../../lib/compliance/ird";
 import QuickExpense from "../../components/expenses/QuickExpenses.jsx";
 import { formatTaxLabel, getBillTaxRate } from "../../lib/money/taxLabel";
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -961,7 +963,16 @@ const [mobileStep, setMobileStep] = useState("details");
     if (prev) setMobileStep(prev.id);
   };
 
-  const handleSubmit = async (event) => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const handleSubmit = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => handleSubmitOnce(...args));
+  };
+  const handleSubmitOnce = async (event) => {
     event.preventDefault();
     if (!canManagePurchases) {
       setStatus({
@@ -1095,7 +1106,7 @@ const [mobileStep, setMobileStep] = useState("details");
       if (formMode === "edit" && editingId) {
         await api.updatePurchase(editingId, payload);
       } else {
-        await api.createPurchase(payload);
+        await saveWithDraftKey((idempotencyKey) => api.createPurchase(payload, { idempotencyKey }));
       }
       resetForm();
       setIsOpen(false);
@@ -1363,7 +1374,12 @@ setInvoiceOrder(purchase);
     return actions;
   };
 
-  const handleRecordPayment = async (event) => {
+  const [runPaymentOnce, paymentOnceBusy] = useSubmitOnce();
+  const handleRecordPayment = (...args) => {
+    args[0]?.preventDefault?.();
+    return runPaymentOnce(() => handleRecordPaymentOnce(...args));
+  };
+  const handleRecordPaymentOnce = async (event) => {
     event.preventDefault();
     if (!canManagePurchases) {
       setPayError(t("staffManagement.permissionError"));
@@ -2360,9 +2376,9 @@ setInvoiceOrder(purchase);
               <button
                 className="btn-primary w-full sm:w-auto"
                 type="submit"
-                disabled={savingPurchase}
+                disabled={savingPurchase || saveOnceBusy}
               >
-                {savingPurchase
+                {savingPurchase || saveOnceBusy
                   ? t("common.saving")
                   : formMode === "edit"
                     ? t("purchases.updatePurchase")
@@ -2453,9 +2469,9 @@ setInvoiceOrder(purchase);
               <button
                 type="submit"
                 className="btn-primary flex-1"
-                disabled={recordingPaymentId === payDialog.id}
+                disabled={recordingPaymentId === payDialog.id || paymentOnceBusy}
               >
-                {recordingPaymentId === payDialog.id
+                {recordingPaymentId === payDialog.id || paymentOnceBusy
                   ? t("common.loading")
                   : t("Record Payment")}
               </button>
