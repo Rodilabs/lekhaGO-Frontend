@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Fragment, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Eye } from "lucide-react";
 import {
   Ban,
   Pencil,
@@ -24,7 +25,6 @@ import PaymentMethodFields from "../../components/form/PaymentMethodFields.jsx";
 import NoteTextarea from "../../components/form/NoteTextarea.jsx";
 import FormSectionCard from "../../components/ui/FormSectionCard.jsx";
 import MobileFormStepper from "../../components/form/MobileFormStepper.jsx";
-import PaymentTypeSummary from "../../components/form/PaymentTypeSummary.jsx";
 import QuickPaymentButtons from "../../components/form/QuickPaymentButtons.jsx";
 import PartySearchCreateField from "../../components/parties/PartySearchCreateField.jsx";
 import StatsCard, { STATS_GRID_CLASS } from "../../components/ui/StatsCard.jsx";
@@ -70,6 +70,11 @@ import QuickExpense from "../../components/expenses/QuickExpenses.jsx";
 import { formatTaxLabel, getBillTaxRate } from "../../lib/money/taxLabel";
 import useSubmitOnce from "@/hooks/useSubmitOnce.js";
 import useDraftKey from "@/hooks/useDraftKey.js";
+import BillPaymentsList from "@/components/accounts/BillPaymentsList.jsx";
+import { getBillDetailPath, getPurchaseEntryBillType } from "@/lib/accounts/billPayments.js";
+import BillPaymentsToggle from "@/components/accounts/BillPaymentsToggle.jsx";
+import BillPaymentMethod from "@/components/accounts/BillPaymentMethod.jsx";
+import { useRowPayments } from "@/hooks/useRowPayments.js";
 
 // ─────────────────────────────────────────────
 // Helpers
@@ -166,6 +171,8 @@ const getEmptyItem = (t) =>
 // ─────────────────────────────────────────────
 export default function Purchases() {
   const { t } = useI18n();
+  const navigate = useNavigate();
+  const rowPayments = useRowPayments();
   const { businessId, canManageFeature } = useAuth();
   const canManagePurchases = canManageFeature("purchases");
   const canManageQuickExpenses = canManageFeature("quickExpenses") || canManagePurchases;
@@ -1337,6 +1344,11 @@ setInvoiceOrder(purchase);
         onClick: () => openInvoiceModal(purchase),
       },
       {
+        label: t("moneyTrail.bill.viewDetails"),
+        icon: Eye,
+        onClick: () => navigate(getBillDetailPath(getPurchaseEntryBillType(purchase), purchase.id)),
+      },
+      {
         label: "Print Bill",
         icon: Printer,
         onClick: () => openInvoiceModal(purchase),
@@ -2431,6 +2443,7 @@ setInvoiceOrder(purchase);
                 </span>
               </div>
             </div>
+            <BillPaymentsList type={getPurchaseEntryBillType(payDialog)} id={payDialog.id} />
             <div>
               <label className="label">{t("Amount")}</label>
               <input
@@ -2602,8 +2615,9 @@ setInvoiceOrder(purchase);
                       <p className="mt-1 truncate text-xs text-secondary-500">
                         {sn || "—"}
                       </p>
-                      <PaymentTypeSummary
+                      <BillPaymentMethod
                         source={purchase}
+                        payments={rowPayments.paymentsFor(purchase.id)}
                         className="mt-2"
                         labelClassName="text-xs font-medium"
                         metaClassName="text-[11px]"
@@ -2628,9 +2642,27 @@ setInvoiceOrder(purchase);
                       )}
                     </div>
                   </div>
-                  <div className="mt-3 flex items-center justify-end border-t border-secondary-200/50 pt-2.5 dark:border-slate-700/40">
+                  <div className={`mt-3 flex items-center border-t border-secondary-200/50 pt-2.5 dark:border-slate-700/40 ${rowPayments.enabled ? "justify-between" : "justify-end"}`}>
+                    {rowPayments.enabled ? (
+                      <BillPaymentsToggle
+                        open={rowPayments.isOpen(purchase.id)}
+                        onToggle={() => rowPayments.toggle(purchase.id)}
+                        controls={`purchase-payments-m-${purchase.id}`}
+                      />
+                    ) : null}
                     <ActionMenu actions={buildPurchaseActions(purchase)} />
                   </div>
+                  {rowPayments.enabled && rowPayments.isOpen(purchase.id) ? (
+                    <div id={`purchase-payments-m-${purchase.id}`} className="mt-3 rounded-xl bg-mist/60 p-3 dark:bg-slate-950/40">
+                      <BillPaymentsList
+                        type={getPurchaseEntryBillType(purchase)}
+                        id={purchase.id}
+                        refreshKey={`${purchase.amountReceived}|${purchase.status}|${purchase.updatedAt || ""}`}
+                        onData={(payments) => rowPayments.remember(purchase.id, payments)}
+                        showDetailsLink
+                      />
+                    </div>
+                  ) : null}
                 </div>
               );
             })
@@ -2682,10 +2714,8 @@ setInvoiceOrder(purchase);
                   const pm = getTransactionMeta(getPurchaseEntryType(purchase));
                   const PI = pm.icon;
                   return (
-                    <tr
-                      key={purchase.id}
-                      className="border-t border-secondary-200/70"
-                    >
+                    <Fragment key={purchase.id}>
+                    <tr className="border-t border-secondary-200/70">
                       <td className="py-2.5 pr-4 font-medium text-ink dark:text-slate-200">
                         {cleanInvoiceNo(purchase.invoiceNo) || purchase.id.slice(0, 8)}
                       </td>
@@ -2713,7 +2743,15 @@ setInvoiceOrder(purchase);
                         {sn || <span className="text-secondary-400">—</span>}
                       </td>
                       <td className="py-2.5 pr-4">
-                        <PaymentTypeSummary source={purchase} />
+                        <BillPaymentMethod source={purchase} payments={rowPayments.paymentsFor(purchase.id)} />
+                        {rowPayments.enabled ? (
+                          <BillPaymentsToggle
+                            className="mt-1"
+                            open={rowPayments.isOpen(purchase.id)}
+                            onToggle={() => rowPayments.toggle(purchase.id)}
+                            controls={`purchase-payments-${purchase.id}`}
+                          />
+                        ) : null}
                       </td>
                       <td className="py-2.5 pr-4 text-right font-semibold text-ink dark:text-slate-200">
                         {money(purchase.grandTotal)}
@@ -2740,6 +2778,21 @@ setInvoiceOrder(purchase);
                         <ActionMenu actions={buildPurchaseActions(purchase)} />
                       </td>
                     </tr>
+                    {rowPayments.enabled && rowPayments.isOpen(purchase.id) ? (
+                      <tr id={`purchase-payments-${purchase.id}`} className="bg-mist/50 dark:bg-slate-950/30">
+                        <td colSpan={10} className="px-4 py-3">
+                          <BillPaymentsList
+                            className="max-w-2xl"
+                            type={getPurchaseEntryBillType(purchase)}
+                            id={purchase.id}
+                            refreshKey={`${purchase.amountReceived}|${purchase.status}|${purchase.updatedAt || ""}`}
+                            onData={(payments) => rowPayments.remember(purchase.id, payments)}
+                            showDetailsLink
+                          />
+                        </td>
+                      </tr>
+                    ) : null}
+                    </Fragment>
                   );
                 })
               )}

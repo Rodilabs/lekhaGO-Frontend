@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { getBillFeature } from '../lib/accounts/billPayments.js';
 import { useAuth } from '../lib/auth';
 import { useI18n } from '../lib/i18n.jsx';
 import { useBusinessSettings } from '../lib/business/businessSettings';
@@ -36,6 +37,7 @@ import {
   ActivateAccount,
   Attendance,
   Banks,
+  BillDetail,
   Budgets,
   CafeOrders,
   CashierBilling,
@@ -133,6 +135,16 @@ function canReloadScreenSafely(pathname = '') {
     return false;
   }
   return true;
+}
+
+// A bill's own page opens for whoever may open that kind of bill.
+function BillDetailRoute() {
+  const { type } = useParams();
+  return (
+    <SubscriptionFeatureRoute featureKey={getBillFeature(type)}>
+      <BillDetail />
+    </SubscriptionFeatureRoute>
+  );
 }
 
 function LedgerRedirect() {
@@ -463,6 +475,7 @@ export default function AppShell() {
                     )}
                   />
                   <Route path="banks" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="banks"><Banks /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
+                  <Route path="bills/:type/:id" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><BillDetailRoute /></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="ledger" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="reports"><LedgerRedirect /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />
                   <Route path="analytics" element={<Navigate to="/app/reports?tab=overview" replace />} />
                   <Route path="reports" element={<EmailActivationRequiredRoute><RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}><SubscriptionFeatureRoute featureKey="reports"><Reports /></SubscriptionFeatureRoute></RoleGuard></EmailActivationRequiredRoute>} />

@@ -8,6 +8,7 @@ import { bulkCategoryEn, bulkCategoryNe } from './inventory/bulkCategoryStrings.
 import { storefrontContentEn, storefrontContentNe } from './onlineStore/contentStrings.js';
 import { storeStorageEn, storeStorageNe } from './onlineStore/storageStrings.js';
 import { receiptPrinterEn, receiptPrinterNe } from './print/receiptPrinterStrings.js';
+import { moneyTrailEn, moneyTrailNe } from './finance/moneyTrailStrings.js';
 
 const dictionaries = {
   en: {
@@ -3147,6 +3148,7 @@ const dictionaries = {
     storefrontContent: storefrontContentEn,
     storeStorage: storeStorageEn,
     receiptPrinter: receiptPrinterEn,
+    moneyTrail: moneyTrailEn,
   },
   ne: {
     locale: 'नेपाली',
@@ -6228,6 +6230,7 @@ const dictionaries = {
     storefrontContent: storefrontContentNe,
     storeStorage: storeStorageNe,
     receiptPrinter: receiptPrinterNe,
+    moneyTrail: moneyTrailNe,
   },
 };
 

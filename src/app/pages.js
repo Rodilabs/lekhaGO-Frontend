@@ -9,6 +9,7 @@ export const CafeOrders = lazy(() => import('../pages/cafe/CafeOrders'));
 export const Services = lazy(() => import('../pages/services/Services'));
 export const Parties = lazy(() => import('../pages/parties/Parties'));
 export const Banks = lazy(() => import('../pages/finance/Banks'));
+export const BillDetail = lazy(() => import('../pages/bills/BillDetail'));
 export const Budgets = lazy(() => import('../pages/finance/Budgets'));
 export const Reports = lazy(() => import('../pages/finance/Reports'));
 export const FinancialStatements = lazy(() => import('../pages/finance/FinancialStatements'));
