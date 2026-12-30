@@ -9,6 +9,7 @@ import { FEATURE_DISABLED, useAccountsReportAccess } from '@/lib/accounts/access
 import { isMoneyOutBill } from '@/lib/accounts/bills.js';
 import { useReportFormat } from '@/lib/accounts/format.js';
 import { useReportQuery } from '@/lib/accounts/useReportQuery.js';
+import { distinctPaymentMethods, getBillPayments } from '@/lib/accounts/billPayments.js';
 
 // Always asks the server: this card is opened one bill at a time and must
 // show a payment the moment it is saved.
@@ -19,15 +20,26 @@ function PaymentSource({ entry, billType, partyId }) {
   if (entry.source === 'bill') {
     return <span className="text-[11px] text-secondary-500">{t('accounts.payments.paidOnBill')}</span>;
   }
-  if (entry.source === 'party_payment') {
+  if (entry.source && entry.source !== 'bill') {
     const label = isMoneyOutBill(billType) ? t('accounts.payments.paymentOut') : t('accounts.payments.paymentIn');
+    const marker = (
+      <span className="mr-1.5 inline-flex rounded-full bg-amber-100 px-1.5 py-px text-[10px] font-semibold text-amber-800 dark:bg-amber-500/15 dark:text-amber-200">
+        {t('moneyTrail.bill.fromParty')}
+      </span>
+    );
     // The party statement lists every party payment, this one included.
     return partyId ? (
-      <Link to={`/app/reports?tab=party&partyId=${encodeURIComponent(partyId)}`} className="text-[11px] font-semibold text-primary hover:underline">
-        {label}
-      </Link>
+      <span className="inline-flex flex-wrap items-center">
+        {marker}
+        <Link to={`/app/reports?tab=party&partyId=${encodeURIComponent(partyId)}`} className="text-[11px] font-semibold text-primary hover:underline">
+          {label}
+        </Link>
+      </span>
     ) : (
-      <span className="text-[11px] text-secondary-500">{label}</span>
+      <span className="inline-flex flex-wrap items-center">
+        {marker}
+        <span className="text-[11px] text-secondary-500">{label}</span>
+      </span>
     );
   }
   return null;
@@ -69,6 +81,7 @@ export default function BillPaymentHistoryCard({ type, id, refreshKey = '', clas
   const overpaid = Number(totals.overpaid || 0);
   const canRecord = Boolean(party?.id) && due > 0 && !bill.isCancelled && (canManageFeature?.('parties') ?? false);
   const moneyOut = isMoneyOutBill(type);
+  const methods = distinctPaymentMethods(getBillPayments(data));
 
   return (
     <section className={`card space-y-4 print:hidden ${className}`.trim()} aria-busy={loading || refreshing}>
@@ -77,6 +90,11 @@ export default function BillPaymentHistoryCard({ type, id, refreshKey = '', clas
           <History size={18} className="text-primary" aria-hidden />
           {t('accounts.payments.historyTitle')}
           {refreshing ? <Loader2 size={14} className="animate-spin text-secondary-400" aria-hidden /> : null}
+          {methods.length > 1 ? (
+            <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary-700 dark:text-primary-200" title={methods.join(' · ')}>
+              {t('moneyTrail.bill.paidInWays', { count: methods.length })}
+            </span>
+          ) : null}
         </h3>
         {canRecord ? (
           <button type="button" className="btn-primary min-h-[40px] gap-2 text-sm" onClick={() => setReceiveOpen(true)}>
@@ -130,7 +148,7 @@ export default function BillPaymentHistoryCard({ type, id, refreshKey = '', clas
                       <td className="py-2 pr-3">
                         <p className={isBill ? 'font-semibold text-ink dark:text-slate-100' : 'font-medium text-ink dark:text-slate-100'}>
                           {entry.label || (isBill ? t('accounts.payments.billed') : '—')}
-                          {entry.bank?.name ? <span className="font-normal text-secondary-500"> · {entry.bank.name}</span> : null}
+                          {entry.bank?.name && entry.bank.name !== entry.label ? <span className="font-normal text-secondary-500"> · {entry.bank.name}</span> : null}
                         </p>
                         {!isBill ? <PaymentSource entry={entry} billType={type} partyId={party?.id} /> : null}
                         {entry.isAdvance ? (

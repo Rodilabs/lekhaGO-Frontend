@@ -1,8 +1,8 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import dayjs from 'dayjs';
 import DayBookReport from './DayBookReport.jsx';
 import { renderWithProviders } from '../../test/renderWithProviders.jsx';
+import { shopTodayISO } from '../../lib/dates/shopDay.js';
 
 const authState = vi.hoisted(() => ({ role: 'owner', manage: { reports: true, settings: true } }));
 
@@ -46,7 +46,8 @@ vi.mock('./DayBookCharts.jsx', () => ({
   MoneyOnHandChart: () => <div data-testid="on-hand-chart" />,
 }));
 
-const today = () => dayjs().format('YYYY-MM-DD');
+// The Day Book opens on today in Nepal, whatever the machine's own zone.
+const today = () => shopTodayISO();
 
 const GROUP = { opening: 0, in: 0, out: 0, closing: 0, count: 0, inCount: 0, outCount: 0 };
 

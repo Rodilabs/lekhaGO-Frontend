@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { Ban, Pencil, FileText, Package, Plus, Printer, RefreshCw, Trash2, TrendingUp, DollarSign, CheckCircle2, Clock, Calendar, X } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Ban, Eye, Pencil, FileText, Package, Plus, Printer, RefreshCw, Trash2, TrendingUp, DollarSign, CheckCircle2, Clock, Calendar, X } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader';
 import Notice from '../../components/ui/Notice';
 import PaymentMethodFields from '../../components/form/PaymentMethodFields.jsx';
 import NoteTextarea from '../../components/form/NoteTextarea.jsx';
 import FormSectionCard from '../../components/ui/FormSectionCard.jsx';
 import MobileFormStepper from '../../components/form/MobileFormStepper.jsx';
-import PaymentTypeSummary from '../../components/form/PaymentTypeSummary.jsx';
 import QuickPaymentButtons from '../../components/form/QuickPaymentButtons.jsx';
 import PartySearchCreateField from '../../components/parties/PartySearchCreateField.jsx';
 import PartyFilterSelect from '../../components/parties/PartyFilterSelect.jsx';
@@ -53,6 +52,11 @@ import {
 } from '../../lib/inventory/stockAvailability.js';
 import useSubmitOnce from "@/hooks/useSubmitOnce.js";
 import useDraftKey from "@/hooks/useDraftKey.js";
+import BillPaymentsList from "@/components/accounts/BillPaymentsList.jsx";
+import BillPaymentsToggle from "@/components/accounts/BillPaymentsToggle.jsx";
+import BillPaymentMethod from "@/components/accounts/BillPaymentMethod.jsx";
+import { useRowPayments } from "@/hooks/useRowPayments.js";
+import { getBillDetailPath } from "@/lib/accounts/billPayments.js";
 
 const emptyItem = {
   productId: '',
@@ -144,6 +148,8 @@ function getTableName(sale) {
 
 export default function Sales() {
   const { t } = useI18n();
+  const navigate = useNavigate();
+  const rowPayments = useRowPayments();
   const { businessId, user, canManageFeature } = useAuth();
   const canManageSales = canManageFeature('sales');
   const { businessProfile, settings: bizSettings } = useBusinessSettings();
@@ -1010,6 +1016,7 @@ export default function Sales() {
 
     actions.push(
       { label: 'View Bill', icon: FileText, onClick: () => openSaleBill(sale, false) },
+      { label: t('moneyTrail.bill.viewDetails'), icon: Eye, onClick: () => navigate(getBillDetailPath('sale', sale.id)) },
       { label: 'Print Bill', icon: Printer, onClick: () => openSaleBill(sale, false) },
       { label: 'Print Thermal', icon: Printer, onClick: () => openSaleBill(sale, true, { autoPrint: true }) },
     );
@@ -1822,8 +1829,9 @@ export default function Sales() {
                       </p>
                       <p className="text-xs text-secondary-500 mt-0.5"><DateDisplay date={sale.saleDate} format="D MMM" /></p>
                       <p className="mt-1 text-xs text-secondary-500 truncate">{customerName || '—'}</p>
-                      <PaymentTypeSummary
+                      <BillPaymentMethod
                         source={sale}
+                        payments={rowPayments.paymentsFor(sale.id)}
                         className="mt-1"
                         labelClassName="text-xs font-medium"
                         metaClassName="text-[11px]"
@@ -1858,9 +1866,27 @@ export default function Sales() {
                       )}
                     </div>
                   </div>
-                  <div className="mt-3 flex items-center justify-end border-t border-secondary-200/50 pt-2.5 dark:border-slate-700/40">
+                  <div className={`mt-3 flex items-center border-t border-secondary-200/50 pt-2.5 dark:border-slate-700/40 ${rowPayments.enabled ? 'justify-between' : 'justify-end'}`}>
+                    {rowPayments.enabled ? (
+                      <BillPaymentsToggle
+                        open={rowPayments.isOpen(sale.id)}
+                        onToggle={() => rowPayments.toggle(sale.id)}
+                        controls={`sale-payments-m-${sale.id}`}
+                      />
+                    ) : null}
                     <ActionMenu actions={buildSaleActions(sale)} />
                   </div>
+                  {rowPayments.enabled && rowPayments.isOpen(sale.id) ? (
+                    <div id={`sale-payments-m-${sale.id}`} className="mt-3 rounded-xl bg-mist/60 p-3 dark:bg-slate-950/40">
+                      <BillPaymentsList
+                        type="sale"
+                        id={sale.id}
+                        refreshKey={`${sale.amountReceived}|${sale.status}|${sale.updatedAt || ''}`}
+                        onData={(payments) => rowPayments.remember(sale.id, payments)}
+                        showDetailsLink
+                      />
+                    </div>
+                  ) : null}
                 </div>
               );
             })
@@ -1893,7 +1919,8 @@ export default function Sales() {
                   const customerName = resolveCustomerName(sale);
                   const due = Number(sale.dueAmount || 0);
                   return (
-                    <tr key={sale.id} className="border-t border-secondary-200/70">
+                    <Fragment key={sale.id}>
+                    <tr className="border-t border-secondary-200/70">
 
                       {/* Invoice No */}
                       <td className="py-2.5 pr-4 font-medium text-ink dark:text-slate-200">
@@ -1927,7 +1954,15 @@ export default function Sales() {
                       </td>
 
                       <td className="py-2.5 pr-4">
-                        <PaymentTypeSummary source={sale} />
+                        <BillPaymentMethod source={sale} payments={rowPayments.paymentsFor(sale.id)} />
+                        {rowPayments.enabled ? (
+                          <BillPaymentsToggle
+                            className="mt-1"
+                            open={rowPayments.isOpen(sale.id)}
+                            onToggle={() => rowPayments.toggle(sale.id)}
+                            controls={`sale-payments-${sale.id}`}
+                          />
+                        ) : null}
                       </td>
 
                       {/* Grand total */}
@@ -1960,6 +1995,21 @@ export default function Sales() {
                         <ActionMenu actions={buildSaleActions(sale)} />
                       </td>
                     </tr>
+                    {rowPayments.enabled && rowPayments.isOpen(sale.id) ? (
+                      <tr id={`sale-payments-${sale.id}`} className="bg-mist/50 dark:bg-slate-950/30">
+                        <td colSpan={9} className="px-4 py-3">
+                          <BillPaymentsList
+                            className="max-w-2xl"
+                            type="sale"
+                            id={sale.id}
+                            refreshKey={`${sale.amountReceived}|${sale.status}|${sale.updatedAt || ''}`}
+                            onData={(payments) => rowPayments.remember(sale.id, payments)}
+                            showDetailsLink
+                          />
+                        </td>
+                      </tr>
+                    ) : null}
+                    </Fragment>
                   );
                 })
               )}
@@ -2043,7 +2093,7 @@ export default function Sales() {
           className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={(e) => { if (e.target === e.currentTarget) setPayDialog(null); }}
         >
-          <div className="w-full max-w-sm rounded-t-3xl bg-white shadow-2xl dark:bg-slate-950 sm:rounded-3xl">
+          <div className="max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl bg-white shadow-2xl dark:bg-slate-950 sm:rounded-3xl">
             <div className="flex items-center justify-between border-b border-secondary-200/70 px-6 py-4 dark:border-slate-800/70">
               <h2 className="font-serif text-xl text-ink">{t('sales.recordPayment') || 'Record Payment'}</h2>
               <button type="button" onClick={() => setPayDialog(null)} className="rounded-xl p-2 text-secondary-400 hover:bg-secondary-100 dark:hover:bg-slate-800">
@@ -2066,6 +2116,7 @@ export default function Sales() {
                   </span>
                 </div>
               </div>
+              <BillPaymentsList type="sale" id={payDialog.id} />
               <div>
                 <label className="label">{t('services.amountReceived')}</label>
                 <input

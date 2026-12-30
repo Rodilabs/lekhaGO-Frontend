@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 import DayBookReport from './DayBookReport.jsx';
 import { renderWithProviders } from '../../test/renderWithProviders.jsx';
+import { shopTodayISO } from '../../lib/dates/shopDay.js';
 
 const apiMocks = vi.hoisted(() => ({ dayBookReport: vi.fn() }));
 
@@ -30,7 +31,8 @@ vi.mock('./DayBookCharts.jsx', () => ({
 }));
 
 const ISO = 'YYYY-MM-DD';
-const today = () => dayjs().format(ISO);
+// The Day Book opens on today in Nepal, whatever the machine's own zone.
+const today = () => shopTodayISO();
 
 function buildReport(overrides = {}) {
   return {
@@ -175,5 +177,43 @@ describe('DayBookReport', () => {
 
     expect(await screen.findByText('Net movement')).toBeTruthy();
     expect(screen.getByText('+Rs 2,600.00')).toBeTruthy();
+  });
+});
+
+describe('DayBookReport money trail', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    signIn();
+  });
+
+  it('shows each payment of a split bill as its own entry, staff pay with a person, and the full bill size', async () => {
+    apiMocks.dayBookReport.mockResolvedValue(buildReport({
+      entries: [
+        { id: `purchase:p-1:${today()}:bank:bank-1`, source: 'purchase', sourceId: 'p-1', kind: 'out', date: today(), amount: 400, billAmount: 1000, category: 'Purchases', partyName: 'Hari', invoiceNo: 'PUR-7', accountId: 'bank-1', accountType: 'bank', paymentMethod: 'bank', note: '' },
+        { id: `purchase:p-1:${today()}:cash:cash`, source: 'purchase', sourceId: 'p-1', kind: 'out', date: today(), amount: 300, billAmount: 1000, category: 'Purchases', partyName: 'Hari', invoiceNo: 'PUR-7', accountId: 'cash', accountType: 'cash', paymentMethod: 'cash', note: '' },
+        { id: 'staff:r-1', source: 'staff', sourceId: 'r-1', kind: 'out', date: today(), amount: 250, billAmount: 250, category: 'Staff salary', partyName: 'Gita', invoiceNo: null, accountId: 'cash', accountType: 'cash', paymentMethod: 'cash', note: '' },
+      ],
+    }));
+    renderWithProviders(<DayBookReport />, { route: '/app/reports?tab=day-book', withAuth: true });
+
+    await screen.findByText('Staff salary');
+    const staffRow = document.querySelector('tr[data-source="staff"]');
+    expect(staffRow).toBeTruthy();
+    expect(staffRow.querySelector('[title="Staff"]')).toBeTruthy();
+    expect(document.querySelectorAll('tr[data-source="purchase"]')).toHaveLength(2);
+    expect(screen.getAllByText('of a Rs 1,000.00 bill')).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'PUR-7' })[0]).toHaveAttribute('href', '/app/bills/purchase/p-1?tab=payments');
+  });
+
+  it('warns when a bank’s saved balance differs from today’s closing and links each bank to its statement', async () => {
+    const report = buildReport();
+    report.accounts[1] = { ...report.accounts[1], recordedBalance: 11600 };
+    apiMocks.dayBookReport.mockResolvedValue(report);
+    renderWithProviders(<DayBookReport />, { route: '/app/reports?tab=day-book', withAuth: true });
+
+    const banner = await screen.findByTestId('day-book-bank-mismatch');
+    expect(banner).toHaveTextContent('Nabil Bank: This bank’s saved balance (Rs 11,600.00) differs from its transactions (Rs 11,300.00) by Rs 300.00. Please contact support.');
+    const link = screen.getByRole('link', { name: 'Statement' });
+    expect(link).toHaveAttribute('href', `/app/banks/bank-1/statement?range=custom&from=${today()}&to=${today()}`);
   });
 });

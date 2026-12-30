@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -15,6 +16,14 @@ import {
   Wallet,
   WalletCards,
   X,
+  FileSpreadsheet,
+  Receipt,
+  ShoppingBag,
+  ShoppingCart,
+  TrendingUp,
+  UserRound,
+  Users,
+  Wrench,
 } from "lucide-react";
 import StatsCard, { STATS_GRID_CLASS } from "../ui/StatsCard.jsx";
 import Notice from "../ui/Notice";
@@ -35,6 +44,8 @@ import OpeningCashHistoryPanel from "./OpeningCashHistoryPanel.jsx";
 import CashChoicesBreakdown from "./CashChoicesBreakdown.jsx";
 import { useOptionalSnackbar } from "../../lib/snackbar.jsx";
 import { useReportFormat } from "../../lib/accounts/format.js";
+import { bankStatementPath, moneyEntryPath } from "../../lib/accounts/billPayments.js";
+import { shopTodayISO } from "../../lib/dates/shopDay.js";
 import {
   choiceEntryText,
   getErrorMessage,
@@ -61,6 +72,43 @@ const EMPTY_REPORT = Object.freeze({
 });
 
 const ACCOUNT_ICONS = { cash: Wallet, bank: Landmark, other: WalletCards };
+
+// One icon per kind of entry; staff salaries and advances show a person.
+const SOURCE_ICONS = {
+  sale: ShoppingBag,
+  service: Wrench,
+  purchase: ShoppingCart,
+  expense: Receipt,
+  income: TrendingUp,
+  party: Users,
+  staff: UserRound,
+};
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The span to open on: ?date= or ?from=&to= from a link, else today in Nepal. */
+function initialRange(searchParams) {
+  const today = shopTodayISO();
+  const date = searchParams?.get("date") || "";
+  if (ISO_DAY.test(date)) return { from: date, to: date };
+  const from = searchParams?.get("from") || "";
+  const to = searchParams?.get("to") || "";
+  if (ISO_DAY.test(from) || ISO_DAY.test(to)) {
+    const start = ISO_DAY.test(from) ? from : to;
+    const end = ISO_DAY.test(to) ? to : from;
+    return start <= end ? { from: start, to: end } : { from: end, to: start };
+  }
+  return { from: today, to: today };
+}
+
+/** A bank whose saved balance and Day Book closing disagree (only judged on a book that ends today). */
+function bankGap(account, canReconcile) {
+  return account.type === "bank"
+    && canReconcile
+    && account.recordedBalance !== undefined
+    && account.recordedBalance !== null
+    && Math.abs(Number(account.closing) - Number(account.recordedBalance)) > 0.009;
+}
 
 // Every screen that shows cash in hand reads one of these.
 const CASH_TAGS = ["day-book", "reports", "financial-statements", "dashboard", "day-book-cash-adjustments"];
@@ -100,12 +148,14 @@ function downloadCsv(rows, filename) {
  */
 export default function DayBookReport() {
   const { t } = useI18n();
-  const { businessId, canManageFeature, role } = useAuth();
+  const { businessId, canManageFeature, canViewFeature, role } = useAuth();
+  const [searchParams] = useSearchParams();
+  const canOpenStatements = canViewFeature?.("banks") ?? false;
   const { settings, saveSettings } = useBusinessSettings();
   const snackbar = useOptionalSnackbar();
   const { date: formatDate } = useReportFormat();
 
-  const [range, setRange] = useState(() => ({ from: todayISODate(), to: todayISODate() }));
+  const [range, setRange] = useState(() => initialRange(searchParams));
   const [search, setSearch] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [accountId, setAccountId] = useState("");
@@ -242,7 +292,8 @@ export default function DayBookReport() {
     : entries.map((entry) => ({ type: "entry", entry }));
   // A bank's stored balance is a live figure, so it only lines up with a
   // closing balance when the span ends today.
-  const endsToday = (report.to || range.to) === todayISODate();
+  const endsToday = (report.to || range.to) === shopTodayISO();
+  const gapAccounts = accounts.filter((account) => bankGap(account, !isRange && endsToday));
   const netMovement = (totals.in || 0) - (totals.out || 0);
 
   const rangeLabel = useMemo(
@@ -592,6 +643,24 @@ export default function DayBookReport() {
 
           {choiceError ? <Notice title={choiceError} tone="error" /> : null}
 
+          {gapAccounts.length ? (
+            <div className="space-y-1.5 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100" role="alert" data-testid="day-book-bank-mismatch">
+              <p className="flex items-center gap-2 font-semibold">
+                <AlertTriangle size={16} className="shrink-0" aria-hidden /> {t("moneyTrail.dayBook.mismatchTitle")}
+              </p>
+              {gapAccounts.map((account) => (
+                <p key={account.id} className="text-xs">
+                  <span className="font-semibold">{account.name}: </span>
+                  {t("moneyTrail.statement.mismatch", {
+                    recorded: money(account.recordedBalance),
+                    computed: money(account.closing),
+                    difference: money(Math.abs(Number(account.recordedBalance) - Number(account.closing))),
+                  })}
+                </p>
+              ))}
+            </div>
+          ) : null}
+
           {loading && !accounts.length ? (
             <div className="card flex items-center gap-2 text-sm text-secondary-500">
               <Loader2 size={16} className="animate-spin" /> {t("common.loading")}
@@ -605,6 +674,9 @@ export default function DayBookReport() {
                   canReconcile={!isRange && endsToday}
                   isActive={accountId === account.id}
                   onSelect={() => toggleAccount(account.id)}
+                  statementPath={account.type === "bank" && canOpenStatements
+                    ? bankStatementPath(account.id, { from: report.from || range.from, to: report.to || range.to })
+                    : null}
                   money={money}
                   t={t}
                   cashChoices={account.type === "cash" && hasCashChoices(account, cashAdjustments) ? {
@@ -755,16 +827,25 @@ export default function DayBookReport() {
                       </td>
                     </tr>
                   ) : (
-                    <tr key={entry.id}>
+                    <tr key={entry.id} data-source={entry.source}>
                       <td className="whitespace-nowrap px-3 py-2 text-xs text-secondary-500">
                         {formatMaybeDate(entry.date, "D MMM")}
+                        {entry.billDate && String(entry.billDate).slice(0, 10) !== entry.date ? (
+                          <span className="mt-0.5 block text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                            {t("moneyTrail.dayBook.billOf", { date: formatDate(entry.billDate) })}
+                          </span>
+                        ) : null}
                       </td>
-                      <td className="px-3 py-2">{entry.category}</td>
+                      <td className="px-3 py-2">
+                        <EntrySource entry={entry} money={money} t={t} />
+                      </td>
                       <td className="px-3 py-2 text-xs text-secondary-500">
                         {accountNameFor(entry, accounts, t)}
                       </td>
                       <td className="px-3 py-2">{entry.partyName || "—"}</td>
-                      <td className="px-3 py-2 text-xs text-secondary-500">{entry.invoiceNo || entry.note || "—"}</td>
+                      <td className="px-3 py-2 text-xs text-secondary-500">
+                        <EntryReference entry={entry} />
+                      </td>
                       <td className="px-3 py-2 text-right font-semibold text-emerald-600 dark:text-emerald-400">
                         {entry.kind === "in" ? money(entry.amount) : ""}
                       </td>
@@ -825,6 +906,39 @@ export default function DayBookReport() {
   );
 }
 
+function EntrySource({ entry, money, t }) {
+  const Icon = SOURCE_ICONS[entry.source] || WalletCards;
+  // A payment on part of a bill: say how big the whole bill was.
+  const partOfBill = entry.source !== "party"
+    && entry.source !== "staff"
+    && Number(entry.billAmount || 0) > 0
+    && Math.abs(Number(entry.billAmount) - Number(entry.amount)) > 0.004;
+  return (
+    <div className="flex items-start gap-2">
+      <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" title={t(`moneyTrail.sources.${entry.source}`)}>
+        <Icon size={13} aria-hidden />
+      </span>
+      <div className="min-w-0">
+        <p>{entry.category}</p>
+        {partOfBill ? (
+          <p className="text-[11px] text-secondary-500">{t("moneyTrail.dayBook.ofBill", { amount: money(entry.billAmount) })}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function EntryReference({ entry }) {
+  const label = entry.invoiceNo || entry.note || "—";
+  const path = moneyEntryPath(entry);
+  if (!path || label === "—") return label;
+  return (
+    <Link to={path} className="font-semibold text-primary underline-offset-2 hover:underline print:text-inherit print:no-underline">
+      {label}
+    </Link>
+  );
+}
+
 function accountNameFor(entry, accounts, t) {
   if (entry.accountType === "cash") return t("dayBook.cashInHand");
   const match = accounts.find((account) => account.id === entry.accountId);
@@ -832,15 +946,11 @@ function accountNameFor(entry, accounts, t) {
   return entry.paymentMethod || "—";
 }
 
-function AccountCard({ account, canReconcile, isActive, onSelect, money, t, cashChoices = null }) {
+function AccountCard({ account, canReconcile, isActive, onSelect, money, t, cashChoices = null, statementPath = null }) {
   const Icon = ACCOUNT_ICONS[account.type] || WalletCards;
   // Comparing a computed closing balance against the one stored on the bank row
   // only reconciles on today; on any earlier day the stored figure has moved on.
-  const hasGap = account.type === "bank"
-    && canReconcile
-    && account.recordedBalance !== undefined
-    && account.recordedBalance !== null
-    && Math.abs(account.closing - account.recordedBalance) > 0.009;
+  const hasGap = bankGap(account, canReconcile);
 
   return (
     <div
@@ -912,9 +1022,24 @@ function AccountCard({ account, canReconcile, isActive, onSelect, money, t, cash
         <p className="mt-3 flex items-start gap-1.5 rounded-xl bg-amber-50 px-2.5 py-2 text-[11px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-200">
           <AlertTriangle size={13} className="mt-0.5 shrink-0" />
           <span>
-            {t("dayBook.reconcileGap")} {t("dayBook.appBalance")}: {money(account.recordedBalance)}
+            {t("moneyTrail.statement.mismatch", {
+              recorded: money(account.recordedBalance),
+              computed: money(account.closing),
+              difference: money(Math.abs(Number(account.recordedBalance) - Number(account.closing))),
+            })}
           </span>
         </p>
+      ) : null}
+
+      {statementPath ? (
+        <Link
+          to={statementPath}
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+          className="mt-3 inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-secondary-200 px-2.5 text-xs font-semibold text-primary-700 transition hover:border-primary/40 hover:bg-primary/5 print:hidden dark:border-slate-700 dark:text-primary-200"
+        >
+          <FileSpreadsheet size={13} aria-hidden /> {t("moneyTrail.dayBook.statement")}
+        </Link>
       ) : null}
     </div>
   );

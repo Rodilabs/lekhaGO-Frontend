@@ -1,7 +1,11 @@
 import Notice from "@/components/ui/Notice";
 import Pagination from "@/components/ui/Pagination";
 import RefreshButton from "@/components/ui/RefreshButton.jsx";
-import PaymentTypeSummary from "@/components/form/PaymentTypeSummary.jsx";
+import { Fragment } from "react";
+import BillPaymentsList from "@/components/accounts/BillPaymentsList.jsx";
+import BillPaymentsToggle from "@/components/accounts/BillPaymentsToggle.jsx";
+import BillPaymentMethod from "@/components/accounts/BillPaymentMethod.jsx";
+import { useRowPayments } from "@/hooks/useRowPayments.js";
 import PageHeader from "@/components/layout/PageHeader";
 import { Link } from "react-router-dom";
 import PartyFilterSelect from "@/components/parties/PartyFilterSelect.jsx";
@@ -85,6 +89,8 @@ export default function ServiceOrderList({
   setPage,
   setPageSize,
 }) {
+  const rowPayments = useRowPayments();
+  const paymentsKey = (order) => `${order.receivedTotal}|${order.status}|${order.updatedAt || ""}`;
   return (
     <>
       <PageHeader
@@ -308,8 +314,9 @@ export default function ServiceOrderList({
                             isClosed={order.status === "closed"}
                             createdAt={order.createdAt}
                           />
-                          <PaymentTypeSummary
+                          <BillPaymentMethod
                             source={order}
+                            payments={rowPayments.paymentsFor(order.id)}
                             className="rounded-full bg-secondary-100/80 px-2.5 py-1 dark:bg-slate-800/80"
                             labelClassName="text-[11px] font-semibold"
                             metaClassName="text-[11px]"
@@ -340,9 +347,27 @@ export default function ServiceOrderList({
                       </div>
                     </div>
 
-                    <div className="mt-4 flex justify-end border-t border-secondary-200/70 pt-3 dark:border-slate-800/70">
+                    <div className={`mt-4 flex items-center border-t border-secondary-200/70 pt-3 dark:border-slate-800/70 ${rowPayments.enabled ? "justify-between" : "justify-end"}`}>
+                      {rowPayments.enabled ? (
+                        <BillPaymentsToggle
+                          open={rowPayments.isOpen(order.id)}
+                          onToggle={() => rowPayments.toggle(order.id)}
+                          controls={`service-payments-m-${order.id}`}
+                        />
+                      ) : null}
                       <ActionMenu actions={buildServiceActions(order)} />
                     </div>
+                    {rowPayments.enabled && rowPayments.isOpen(order.id) ? (
+                      <div id={`service-payments-m-${order.id}`} className="mt-3 rounded-xl bg-mist/60 p-3 dark:bg-slate-950/40">
+                        <BillPaymentsList
+                          type="service"
+                          id={order.id}
+                          refreshKey={paymentsKey(order)}
+                          onData={(payments) => rowPayments.remember(order.id, payments)}
+                          showDetailsLink
+                        />
+                      </div>
+                    ) : null}
 
                     {attachmentUrls.length > 0 ? (
                       <div className="mt-3">
@@ -431,7 +456,8 @@ export default function ServiceOrderList({
                     const attachmentUrls = getServiceAttachmentUrls(order);
 
                     return (
-                      <tr key={order.id} className={rowClass}>
+                      <Fragment key={order.id}>
+                      <tr className={rowClass}>
                         <td className="py-3 pr-4 font-medium text-ink dark:text-slate-200">
                           {order.orderNo || order.id.slice(0, 8)}
                           {setCourseFeesFilter && order.enrollmentId ? (
@@ -486,7 +512,15 @@ export default function ServiceOrderList({
                           )}
                         </td>
                         <td className="py-3 pr-4">
-                          <PaymentTypeSummary source={order} />
+                          <BillPaymentMethod source={order} payments={rowPayments.paymentsFor(order.id)} />
+                          {rowPayments.enabled ? (
+                            <BillPaymentsToggle
+                              className="mt-1"
+                              open={rowPayments.isOpen(order.id)}
+                              onToggle={() => rowPayments.toggle(order.id)}
+                              controls={`service-payments-${order.id}`}
+                            />
+                          ) : null}
                         </td>
                         <td className="py-3 pr-2">
                           {attachmentUrls.length > 0 ? (
@@ -524,6 +558,21 @@ export default function ServiceOrderList({
                           <ActionMenu actions={buildServiceActions(order)} />
                         </td>
                       </tr>
+                      {rowPayments.enabled && rowPayments.isOpen(order.id) ? (
+                        <tr id={`service-payments-${order.id}`} className="bg-mist/50 dark:bg-slate-950/30">
+                          <td colSpan={11} className="px-4 py-3">
+                            <BillPaymentsList
+                              className="max-w-2xl"
+                              type="service"
+                              id={order.id}
+                              refreshKey={paymentsKey(order)}
+                              onData={(payments) => rowPayments.remember(order.id, payments)}
+                              showDetailsLink
+                            />
+                          </td>
+                        </tr>
+                      ) : null}
+                      </Fragment>
                     );
                   })
                 )}

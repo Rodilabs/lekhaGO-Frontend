@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getBillDetailPath } from "@/lib/accounts/billPayments.js";
 import {
   Ban,
+  Eye,
   Building2,
   Check,
   ChevronDown,
@@ -11,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Notice from "../../components/ui/Notice";
 import PaymentMethodFields from "../../components/form/PaymentMethodFields.jsx";
 import { Dialog } from "../../components/ui/Dialog.tsx";
@@ -81,6 +83,7 @@ import {
 } from "./serviceOrderUtils.js";
 import useSubmitOnce from "@/hooks/useSubmitOnce.js";
 import useDraftKey from "@/hooks/useDraftKey.js";
+import BillPaymentsList from "@/components/accounts/BillPaymentsList.jsx";
 
 const STATUS_STEPS = [
   {
@@ -103,6 +106,7 @@ const STATUS_STEPS = [
 
 export default function Services() {
   const { t } = useI18n();
+  const navigateToBill = useNavigate();
   const whatsAppSender = useWhatsAppSender();
   const { businessId, user, canManageFeature } = useAuth();
   const canManageServices = canManageFeature("services");
@@ -1616,6 +1620,11 @@ export default function Services() {
         onClick: () => openInvoiceModal(order),
       },
       {
+        label: t("moneyTrail.bill.viewDetails"),
+        icon: Eye,
+        onClick: () => navigateToBill(getBillDetailPath("service", order.id)),
+      },
+      {
         label: "Print Bill",
         icon: Printer,
         onClick: () => openInvoiceModal(order, { print: true }),
@@ -1981,7 +1990,7 @@ export default function Services() {
             if (e.target === e.currentTarget) setPayDialog(null);
           }}
         >
-          <div className="w-full max-w-sm rounded-t-3xl bg-white shadow-2xl dark:bg-slate-950 sm:rounded-3xl">
+          <div className="max-h-[92dvh] w-full max-w-sm overflow-y-auto rounded-t-3xl bg-white shadow-2xl dark:bg-slate-950 sm:rounded-3xl">
             <div className="flex items-center justify-between border-b border-secondary-200/70 px-6 py-4 dark:border-slate-800/70">
               <h2 className="font-serif text-xl text-ink">
                 {t("services.recordPayment")}
@@ -2030,6 +2039,7 @@ export default function Services() {
                   </span>
                 </div>
               </div>
+              <BillPaymentsList type="service" id={payDialog.id} />
               <div>
                 <label className="label">{t("services.amountReceived")}</label>
                 <input

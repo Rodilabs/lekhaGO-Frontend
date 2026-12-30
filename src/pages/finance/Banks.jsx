@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Landmark, Pencil, Plus, Power, Trash2, WalletCards } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertTriangle, FileSpreadsheet, Landmark, Pencil, Plus, Power, Trash2, WalletCards } from 'lucide-react';
 import PageHeader from '../../components/layout/PageHeader';
 import Notice from '../../components/ui/Notice';
 import Pagination from '../../components/ui/Pagination';
@@ -11,6 +12,47 @@ import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth.jsx';
 import { useBankStore } from '../../stores/banks';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
+import { bankStatementPath } from '../../lib/accounts/billPayments.js';
+
+const statementPath = (bankId) => bankStatementPath(bankId);
+
+/**
+ * Each listed bank's closing worked out from its transactions (the bank
+ * statement over its whole history), and whether that matches the balance
+ * saved on the bank. Loaded three banks at a time.
+ */
+function useBankClosings(banks) {
+  const [closings, setClosings] = useState({});
+  const ids = banks.map((bank) => bank.id).filter(Boolean).join(',');
+  const balances = banks.map((bank) => bank.currentBalance).join(',');
+
+  useEffect(() => {
+    if (!ids) {
+      setClosings({});
+      return undefined;
+    }
+    let active = true;
+    const list = ids.split(',');
+    (async () => {
+      for (let index = 0; index < list.length; index += 3) {
+        const chunk = list.slice(index, index + 3);
+        const results = await Promise.all(chunk.map((id) => (
+          api.bankStatement(id, { limit: 1 }, { force: true })
+            .then((statement) => [id, {
+              closing: statement?.closing,
+              matches: statement?.reconciliation ? statement.reconciliation.matches !== false : true,
+            }])
+            .catch(() => [id, null])
+        )));
+        if (!active) return;
+        setClosings((previous) => ({ ...previous, ...Object.fromEntries(results.filter(([, value]) => value)) }));
+      }
+    })();
+    return () => { active = false; };
+  }, [ids, balances]);
+
+  return closings;
+}
 
 const emptyForm = {
   name: '',
@@ -38,6 +80,7 @@ function normalizeBankForm(bank = {}) {
 
 export default function Banks() {
   const { t } = useI18n();
+  const navigate = useNavigate();
   const { canManageFeature } = useAuth();
   const canManageBanks = canManageFeature('banks');
   const {
@@ -249,6 +292,20 @@ export default function Banks() {
     [banks],
   );
   const selectedBank = banks.find((bank) => bank.id === selectedBankId) || banks[0] || null;
+  const closings = useBankClosings(banks);
+
+  // The closing from the bank's own transactions, under the saved balance.
+  const renderClosing = (bank, align = 'left') => {
+    const closing = closings[bank.id];
+    if (!closing || closing.closing === undefined || closing.closing === null) return null;
+    return (
+      <p className={`mt-1 flex items-center gap-1 text-[11px] text-secondary-500 ${align === 'right' ? 'justify-end' : ''}`} data-testid={`bank-closing-${bank.id}`}>
+        {closing.matches ? null : <AlertTriangle size={12} className="shrink-0 text-amber-600" aria-label={t('moneyTrail.position.checkBalance')} />}
+        <span>{t('moneyTrail.statement.fromTransactions')}:</span>
+        <span className={`font-semibold tabular-nums ${closing.matches ? 'text-ink dark:text-slate-200' : 'text-amber-700 dark:text-amber-300'}`}>{formatMoney(closing.closing)}</span>
+      </p>
+    );
+  };
 
   return (
     <div className="space-y-8">
@@ -393,11 +450,31 @@ export default function Banks() {
                       <div>
                         <p className="text-xs uppercase tracking-[0.18em] text-secondary-400">{t('banks.currentBalance')}</p>
                         <p className="mt-1 text-2xl font-semibold text-primary-800">{formatMoney(bank.currentBalance)}</p>
+                        {renderClosing(bank)}
                       </div>
                       <div className="text-right text-xs text-secondary-500">
                         <p>{bank.branchName || '—'}</p>
                         <p className="mt-1">{t('banks.openingBalance')}: {formatMoney(bank.openingBalance)}</p>
                       </div>
+                    </div>
+
+                    <div className="mt-3">
+                      <span
+                        role="link"
+                        tabIndex={0}
+                        className="btn-secondary inline-flex min-h-[36px] items-center gap-1.5 text-xs"
+                        onClick={(event) => { event.stopPropagation(); navigate(statementPath(bank.id)); }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            navigate(statementPath(bank.id));
+                          }
+                        }}
+                      >
+                        <FileSpreadsheet size={14} aria-hidden />
+                        {t('moneyTrail.statement.action')}
+                      </span>
                     </div>
 
                     {isSelected && canManageBanks ? (
@@ -454,13 +531,25 @@ export default function Banks() {
                       <td className="py-2">{bank.accountNumber || '-'}</td>
                       <td className="py-2">{bank.branchName || '-'}</td>
                       <td className="py-2 text-right">{formatMoney(bank.openingBalance)}</td>
-                      <td className="py-2 text-right font-semibold text-ink">{formatMoney(bank.currentBalance)}</td>
+                      <td className="py-2 text-right font-semibold text-ink">
+                        {formatMoney(bank.currentBalance)}
+                        {renderClosing(bank, 'right')}
+                      </td>
                       <td className="py-2">
                         <span className={`rounded-full px-2 py-1 text-xs font-semibold ${bank.isActive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' : 'bg-secondary-100 text-secondary-700 dark:bg-slate-800 dark:text-secondary-300'}`}>
                           {bank.isActive ? t('banks.filters.active') : t('banks.filters.inactive')}
                         </span>
                       </td>
                       <td className="py-2 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                        <button
+                          className="btn-secondary min-h-[34px] gap-1.5 px-3 text-xs"
+                          type="button"
+                          onClick={() => navigate(statementPath(bank.id))}
+                        >
+                          <FileSpreadsheet size={14} aria-hidden />
+                          {t('moneyTrail.statement.action')}
+                        </button>
                         {canManageBanks ? (
                           <div className="flex justify-end gap-2">
                             <button className="btn-ghost" type="button" onClick={() => openEdit(bank)}>
@@ -473,9 +562,8 @@ export default function Banks() {
                               <Trash2 size={14} />
                             </button>
                           </div>
-                        ) : (
-                          <span className="text-xs font-medium text-secondary-400">{t('common.view')}</span>
-                        )}
+                        ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))
