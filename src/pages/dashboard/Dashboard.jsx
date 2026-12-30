@@ -10,6 +10,7 @@ import { APP_REFRESH_EVENT } from '../../lib/pwa';
 import { useAuth } from '../../lib/auth.jsx';
 import { useBusinessSettings } from '../../lib/business/businessSettings.jsx';
 import StatsCard from '../../components/ui/StatsCard.jsx';
+import MoneyPositionCards from '../../components/finance/MoneyPositionCards.jsx';
 import { formatCurrency } from '../../lib/money/currency';
 import { useI18n } from '../../lib/i18n.jsx';
 import dayjs, { formatMaybeDate } from '../../lib/dates/datetime';
@@ -472,6 +473,9 @@ export default function Dashboard() {
       />
 
       {loadError ? <Notice title={loadError} tone="error" /> : null}
+
+      {/* Where the money is right now: the Day Book's own closing balances. */}
+      <MoneyPositionCards refreshKey={refreshTick} />
 
       <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="min-w-0 space-y-3">
