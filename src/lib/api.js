@@ -534,9 +534,38 @@ const STUDENT_MONEY_TAGS = [
   "banks",
 ];
 
+/**
+ * Every screen that shows where money sits: the Day Book, bank balances and
+ * statements, the dashboard's cash and bank cards, each bill's payment list
+ * and the balance sheet. One saved payment can move all of them.
+ */
+export const MONEY_TAGS = [
+  "day-book",
+  "banks",
+  "bank-statement",
+  "dashboard",
+  "bill-payments",
+  "money-position",
+  "financial-statements",
+];
+
+// A write tagged with any of these moved money (a bill, a party payment, a
+// bank, a salary or a day's opening cash), so the MONEY_TAGS go stale too.
+const MONEY_WRITE_TAGS = new Set([
+  "sales",
+  "purchases",
+  "services",
+  "party-transactions",
+  "banks",
+  "salary-records",
+  "day-book",
+]);
+
 function mutationConfig(...tags) {
   // Callers pass detailTags() arrays inside the list, so flatten all the way down.
-  return { invalidateTags: uniqueTags(tags.flat(Infinity)) };
+  const flat = uniqueTags(tags.flat(Infinity));
+  const movesMoney = flat.some((tag) => MONEY_WRITE_TAGS.has(tag));
+  return { invalidateTags: movesMoney ? uniqueTags([...flat, ...MONEY_TAGS]) : flat };
 }
 
 function unwrapList(payload) {
@@ -1756,6 +1785,17 @@ export const api = {
       { method: "DELETE" },
       mutationConfig([detailTags("bank", id), "banks"]),
     ),
+  /**
+   * Every amount in and out of one bank with the balance after each, newest
+   * first. params: from, to (YYYY-MM-DD, both optional), direction (in|out),
+   * limit, offset.
+   */
+  bankStatement: (id, params = {}, options = {}) =>
+    listRequest(
+      `/api/banks/${encodeURIComponent(id)}/statement`,
+      params,
+      listCache(["banks", "bank-statement", `bank-statement:${id}`], CACHE_TTL.short, options),
+    ),
 
   listOrderAttributes: (params = {}) =>
     collectionRequest(
@@ -1824,6 +1864,13 @@ export const api = {
       "/api/dashboard/summary",
       params,
       listCache(["dashboard"], CACHE_TTL.short),
+    ),
+  /** Cash in hand and each bank balance at the end of a day, read from the Day Book. */
+  getMoneyPosition: (params = {}, options = {}) =>
+    listRequest(
+      "/api/dashboard/money-position",
+      params,
+      listCache(["dashboard", "money-position", "day-book"], CACHE_TTL.short, options),
     ),
   getAnalyticsSummary: (params = {}) =>
     listRequest(
@@ -2433,6 +2480,7 @@ export const api = {
         "hotel-board",
         "parties",
         "dashboard",
+        MONEY_TAGS,
       ]),
     ),
   addHotelStayCharges: (id, data) =>
