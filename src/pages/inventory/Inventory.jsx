@@ -43,6 +43,7 @@ import DateDisplay from "../../components/form/DateDisplay.jsx";
 import ProductDetailDialog from "../../components/inventory/ProductDetailDialog.jsx";
 import BarcodeScanButton from "../../components/inventory/BarcodeScanButton.jsx";
 import BarcodeLabelsDialog from "../../components/inventory/BarcodeLabelsDialog.jsx";
+import BulkCategoryMoveDialog from "@/components/inventory/BulkCategoryMoveDialog.jsx";
 import useBarcodeScanner from "../../hooks/useBarcodeScanner.js";
 import { barcodeKey, findProductByBarcode } from "../../lib/inventory/barcode.js";
 import {
@@ -967,6 +968,72 @@ export default function Inventory() {
   // Server already filters/sorts/paginates; items is the current page.
   const totalItems = Number(productsTotal || 0);
   const pagedItems = items;
+
+  // Items ticked in the list for "Move to category". Kept across pages
+  // (id -> name), cleared after a move.
+  const [selectedItems, setSelectedItems] = useState(() => new Map());
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const canSelectItems = canManageInventory;
+  const pageIds = useMemo(() => pagedItems.map((item) => String(item.id)), [pagedItems]);
+  const pageAllSelected = pageIds.length > 0 && pageIds.every((id) => selectedItems.has(id));
+  const pageSomeSelected = pageIds.some((id) => selectedItems.has(id));
+  const toggleItemSelected = useCallback((item) => {
+    setSelectedItems((current) => {
+      const next = new Map(current);
+      const id = String(item.id);
+      if (next.has(id)) next.delete(id);
+      else next.set(id, item.name || "");
+      return next;
+    });
+  }, []);
+  const togglePageSelected = useCallback(() => {
+    setSelectedItems((current) => {
+      const next = new Map(current);
+      if (pageIds.every((id) => next.has(id))) {
+        pageIds.forEach((id) => next.delete(id));
+      } else {
+        pagedItems.forEach((item) => next.set(String(item.id), item.name || ""));
+      }
+      return next;
+    });
+  }, [pageIds, pagedItems]);
+  const handleBulkMoveDone = useCallback(
+    async ({ moved, failed, category }) => {
+      setBulkMoveOpen(false);
+      setSelectedItems((current) => {
+        const next = new Map();
+        failed.forEach((id) => {
+          if (current.has(id)) next.set(id, current.get(id));
+        });
+        return next;
+      });
+      const count = moved.length + failed.length;
+      setToast(
+        failed.length
+          ? {
+              type: "warn",
+              message: t("bulkCategory.partial", {
+                moved: moved.length,
+                count,
+                failed: failed.length,
+                category: category.name,
+              }),
+            }
+          : {
+              type: "success",
+              message:
+                moved.length === 1
+                  ? t("bulkCategory.movedOne", { category: category.name })
+                  : t("bulkCategory.moved", { count: moved.length, category: category.name }),
+            },
+      );
+      invalidateProducts(listParams);
+      await fetchProducts(listParams, true).catch(() => {});
+      refreshVariantViews();
+      loadCategories();
+    },
+    [t, invalidateProducts, listParams, fetchProducts, refreshVariantViews, loadCategories],
+  );
 
   useEffect(() => {
     const totalPages = Math.max(Math.ceil(totalItems / pageSize) || 1, 1);
@@ -2333,6 +2400,35 @@ export default function Inventory() {
           </select>
         </div>
 
+        {canSelectItems && selectedItems.size > 0 ? (
+          <div
+            id="inventory-selection-bar"
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-sm"
+          >
+            <span className="font-semibold text-ink">
+              {t("bulkCategory.selected", { count: selectedItems.size })}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                id="inventory-selection-clear"
+                type="button"
+                className="btn-ghost"
+                onClick={() => setSelectedItems(new Map())}
+              >
+                {t("bulkCategory.clear")}
+              </button>
+              <button
+                id="inventory-selection-move"
+                type="button"
+                className="btn-primary"
+                onClick={() => setBulkMoveOpen(true)}
+              >
+                {t("bulkCategory.moveToCategory")}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         {/* Mobile card view */}
         <div id="inventory-mobile-list" className="mt-4 md:hidden space-y-3">
           {productsLoading && products.length === 0 ? (
@@ -2350,10 +2446,21 @@ export default function Inventory() {
                 id={getInventoryItemCardId(item.id)}
                 className="rounded-2xl border border-secondary-200/70 bg-white/80 p-3.5 text-sm dark:border-slate-800/60 dark:bg-slate-900/60"
               >
+                <div className="flex items-center gap-3">
+                {canSelectItems ? (
+                  <input
+                    id={`inventory-select-${item.id}-mobile`}
+                    type="checkbox"
+                    className="h-5 w-5 shrink-0 rounded border-secondary-300 text-primary focus:ring-primary"
+                    checked={selectedItems.has(String(item.id))}
+                    onChange={() => toggleItemSelected(item)}
+                    aria-label={t("bulkCategory.selectItem", { name: item.name })}
+                  />
+                ) : null}
                 <div
                   role="button"
                   tabIndex={0}
-                  className="flex w-full cursor-pointer items-center gap-3 text-left"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                   onClick={() => openItem(item)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
@@ -2439,6 +2546,7 @@ export default function Inventory() {
                       </p>
                     )}
                   </div>
+                </div>
                 </div>
                 {item.expiryDate && (
                   <div className="mt-2 text-xs text-secondary-500 px-0.5">
@@ -2588,6 +2696,22 @@ export default function Inventory() {
           <table className="w-full text-sm text-secondary-700">
             <thead className="text-xs uppercase text-ink">
               <tr>
+                {canSelectItems ? (
+                  <th className="w-8 py-2 pr-2 text-left">
+                    <input
+                      id="inventory-select-page"
+                      type="checkbox"
+                      className="h-4 w-4 rounded border-secondary-300 text-primary focus:ring-primary"
+                      checked={pageAllSelected}
+                      ref={(node) => {
+                        if (node) node.indeterminate = pageSomeSelected && !pageAllSelected;
+                      }}
+                      onChange={togglePageSelected}
+                      disabled={pagedItems.length === 0}
+                      aria-label={t("bulkCategory.selectPage")}
+                    />
+                  </th>
+                ) : null}
                 <th className="py-2 text-left">{t("inventory.itemName")}</th>
                 <th className="py-2 text-left">{t("inventory.brand")}</th>
                 <th className="py-2 text-left">
@@ -2611,7 +2735,7 @@ export default function Inventory() {
               {productsLoading && products.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={canViewPurchasePrice ? 10 : 9}
+                    colSpan={(canViewPurchasePrice ? 10 : 9) + (canSelectItems ? 1 : 0)}
                     className="py-3 text-secondary-500"
                   >
                     {t("common.loading")}
@@ -2620,7 +2744,7 @@ export default function Inventory() {
               ) : pagedItems.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={canViewPurchasePrice ? 10 : 9}
+                    colSpan={(canViewPurchasePrice ? 10 : 9) + (canSelectItems ? 1 : 0)}
                     className="py-3 text-secondary-500"
                   >
                     {t("inventory.noItems")}
@@ -2633,6 +2757,18 @@ export default function Inventory() {
                     id={getInventoryItemRowId(item.id)}
                     className="border-t border-secondary-200/70"
                   >
+                    {canSelectItems ? (
+                      <td className="w-8 py-3 pr-2">
+                        <input
+                          id={`inventory-select-${item.id}`}
+                          type="checkbox"
+                          className="h-4 w-4 rounded border-secondary-300 text-primary focus:ring-primary"
+                          checked={selectedItems.has(String(item.id))}
+                          onChange={() => toggleItemSelected(item)}
+                          aria-label={t("bulkCategory.selectItem", { name: item.name })}
+                        />
+                      </td>
+                    ) : null}
                     <td className="py-3">
                       <div className="flex items-center gap-3">
                         {anyGroupOnPage ? (
@@ -2836,7 +2972,7 @@ export default function Inventory() {
                   </tr>
                   {item.isVariantGroup && expandedGroups.has(String(item.id)) ? (
                     <tr>
-                      <td colSpan={canViewPurchasePrice ? 9 : 8} className="pb-3 pl-12 pr-1">
+                      <td colSpan={(canViewPurchasePrice ? 9 : 8) + (canSelectItems ? 1 : 0)} className="pb-3 pl-12 pr-1">
                         {renderVariantQuickList(item, "desktop")}
                       </td>
                     </tr>
@@ -3879,6 +4015,12 @@ export default function Inventory() {
         </form>
       </Dialog>
 
+      <BulkCategoryMoveDialog
+        isOpen={bulkMoveOpen}
+        productIds={[...selectedItems.keys()]}
+        onClose={() => setBulkMoveOpen(false)}
+        onDone={handleBulkMoveDone}
+      />
       <BarcodeLabelsDialog
         isOpen={labelDialog.open}
         onClose={() => setLabelDialog({ open: false, productIds: [] })}
