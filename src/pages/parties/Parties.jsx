@@ -55,6 +55,8 @@ import { buildPaymentPayload, requiresBankSelection } from "../../lib/money/paym
 import { normalizePaymentType } from "../../lib/money/paymentType";
 import { getDueWhatsAppMessage, getWhatsAppLink } from "../../lib/integrations/whatsapp.js";
 import { useWhatsAppSender } from "@/hooks/useWhatsAppSender";
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 const emptyForm = {
   name: "",
@@ -1081,7 +1083,16 @@ export default function Parties() {
     }
   };
 
-  const submitTransaction = async (event) => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const submitTransaction = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => submitTransactionOnce(...args));
+  };
+  const submitTransactionOnce = async (event) => {
     event.preventDefault();
 
     if (!canManageParties) {
@@ -1174,7 +1185,7 @@ export default function Parties() {
           throw new Error(`Editing "${rowType}" transactions is not supported`);
         }
       } else {
-        savedTransaction = await api.createPartyTransaction(payload);
+        savedTransaction = await saveWithDraftKey((idempotencyKey) => api.createPartyTransaction(payload, { idempotencyKey }));
       }
 
       const nextPartyId = String(savedTransaction?.partyId || payload.partyId || '');
@@ -2085,7 +2096,7 @@ export default function Parties() {
               <button
                 className="btn-secondary"
                 type="submit"
-                disabled={txState.loading}
+                disabled={txState.loading || saveOnceBusy}
                 onClick={() => {
                   saveAndNewRef.current = true;
                 }}
@@ -2096,7 +2107,7 @@ export default function Parties() {
             <button
               className="btn-primary"
               type="submit"
-              disabled={txState.loading}
+              disabled={txState.loading || saveOnceBusy}
               onClick={() => {
                 saveAndNewRef.current = false;
               }}

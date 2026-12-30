@@ -61,6 +61,8 @@ import {
   toAvailableUnitQuantity,
   toPrimaryQuantity,
 } from "../../lib/inventory/stockAvailability.js";
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 function getProductCategoryName(product = {}) {
   if (typeof product.categoryName === "string" && product.categoryName.trim())
@@ -866,6 +868,18 @@ export default function QuickPos() {
   const getProductById = (productId) => productsById[String(productId)] || null;
 
   const ignoreAutoSaveRef = useRef(false);
+  // Table auto-saves run one after another. Two at once could each see "no
+  // sale yet" and create two bills for the same table.
+  const autoSaveChainRef = useRef(Promise.resolve());
+  // The bill lines the last auto-save got back, so Save can reuse their ids.
+  const lastAutoSaveRef = useRef({ seq: 0, saleId: null, items: [] });
+  const noteAutoSave = (saleId, items) => {
+    lastAutoSaveRef.current = {
+      seq: lastAutoSaveRef.current.seq + 1,
+      saleId,
+      items: Array.isArray(items) ? items : [],
+    };
+  };
 
   const submittingRef = useRef(submitting);
   const cartRef = useRef(cart);
@@ -893,8 +907,9 @@ export default function QuickPos() {
       return;
     }
 
-    const delayDebounce = setTimeout(async () => {
-      const currentSubmitting = submittingRef.current;
+    const delayDebounce = setTimeout(() => {
+      autoSaveChainRef.current = autoSaveChainRef.current.then(async () => {
+      const currentSubmitting = submittingRef.current || isSaveRunning();
       const currentCart = cartRef.current;
       const currentEditingId = editingIdRef.current;
       const currentActiveTableId = activeTableIdRef.current;
@@ -993,15 +1008,28 @@ export default function QuickPos() {
         if (currentEditingId) {
           const res = await api.updateSale(currentEditingId, payload);
           useSaleStore.getState().invalidate();
+          noteAutoSave(currentEditingId, res?.SaleItems);
           if (res?.SaleItems) {
             setCart((prevCart) => attachSavedItemIds(prevCart, res.SaleItems));
           }
           setDeletedItemIds([]);
         } else {
-          const created = await api.createSale(payload);
+          let created;
+          try {
+            created = await autoSaveWithDraftKey((idempotencyKey) => api.createSale(payload, { idempotencyKey }));
+          } catch (err) {
+            // An earlier auto-save already made this table's bill but its
+            // answer was lost: carry on with that bill instead of a new one.
+            const previous = err?.payload?.code === "IDEMPOTENCY_KEY_REUSED" ? err.payload.previous : null;
+            if (!previous?.id) throw err;
+            created = previous;
+          }
           useSaleStore.getState().invalidate();
           if (created?.id) {
             editingSaleStatusRef.current = "due";
+            // The next auto-save or Save must update this bill, not make another.
+            editingIdRef.current = created.id;
+            noteAutoSave(created.id, created.SaleItems);
             setEditingId(created.id);
             await api
               .updateTable(currentActiveTableId, { status: "occupied" })
@@ -1017,6 +1045,7 @@ export default function QuickPos() {
       } catch (err) {
         console.error("Auto-save error:", err);
       }
+      });
     }, 800);
 
     return () => clearTimeout(delayDebounce);
@@ -1380,7 +1409,17 @@ export default function QuickPos() {
     }
   };
 
-  const handleSubmit = async (nextAction = "save") => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const autoSaveWithDraftKey = useDraftKey();
+  const handleSubmit = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => handleSubmitOnce(...args));
+  };
+  const handleSubmitOnce = async (nextAction = "save") => {
     if (submitting) return;
     if (!businessId) {
       setStatus({ type: "error", message: t("errors.businessIdRequired") });
@@ -1546,12 +1585,32 @@ export default function QuickPos() {
       const salePayload = creatorValue
         ? { ...payload, createdBy: creatorValue }
         : payload;
+      // A table auto-save may have just created this bill; update it instead
+      // of creating a second one.
+      const autoSaveSeq = lastAutoSaveRef.current.seq;
+      await autoSaveChainRef.current.catch(() => null);
+      const saleId = editingIdRef.current || editingId;
+      const lastAutoSave = lastAutoSaveRef.current;
+      if (
+        saleId &&
+        lastAutoSave.seq !== autoSaveSeq &&
+        String(lastAutoSave.saleId) === String(saleId)
+      ) {
+        // Lines the auto-save just stored get their ids, so they are updated
+        // rather than added a second time.
+        const synced = attachSavedItemIds(cart, lastAutoSave.items);
+        payload.items = payload.items.map((line, index) =>
+          index < synced.length && !line.id && synced[index]?.id
+            ? { ...line, id: synced[index].id }
+            : line,
+        );
+      }
       let created;
-      if (editingId) {
-        created = await api.updateSale(editingId, payload);
+      if (saleId) {
+        created = await api.updateSale(saleId, payload);
         useSaleStore.getState().invalidate();
       } else {
-        created = await api.createSale(salePayload);
+        created = await saveWithDraftKey((idempotencyKey) => api.createSale(salePayload, { idempotencyKey }));
         useSaleStore.getState().invalidate();
       }
 
@@ -1824,9 +1883,9 @@ export default function QuickPos() {
           type="button"
           className="btn-secondary h-11 justify-center rounded-[18px] text-sm font-bold"
           onClick={() => handleSubmit("save")}
-          disabled={!cart.length || submitting}
+          disabled={!cart.length || submitting || saveOnceBusy}
         >
-          {submitting
+          {submitting || saveOnceBusy
             ? t("common.saving")
             : isTablesEnabled
               ? t("quickPos.confirmOrder") || "Confirm Order"
@@ -2986,7 +3045,7 @@ export default function QuickPos() {
         quickAmountOptions={quickAmountOptions}
         changeAmount={changeAmount}
         dueAmount={dueAmount}
-        submitting={submitting}
+        submitting={submitting || saveOnceBusy}
         onSubmit={handleSubmit}
         onEditItems={handleCloseCheckout}
       />

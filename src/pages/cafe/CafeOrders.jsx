@@ -37,6 +37,8 @@ import {
   checkNewAndReadyOrders,
   playNotificationSound,
 } from '../../lib/business/cafeOrders.js';
+import useSubmitOnce from "@/hooks/useSubmitOnce.js";
+import useDraftKey from "@/hooks/useDraftKey.js";
 
 const emptyItem = Object.freeze({
   productId: '',
@@ -426,7 +428,16 @@ export default function CafeOrders() {
     setDialogOpen(false);
   };
 
-  const saveOrder = async (event) => {
+  // One save at a time: a double click or a slow connection must never
+  // send the same bill twice.
+  const [runSaveOnce, saveOnceBusy, isSaveRunning] = useSubmitOnce();
+  // One key per bill being entered, so a retry can never save it twice.
+  const saveWithDraftKey = useDraftKey();
+  const saveOrder = (...args) => {
+    args[0]?.preventDefault?.();
+    return runSaveOnce(() => saveOrderOnce(...args));
+  };
+  const saveOrderOnce = async (event) => {
     event.preventDefault();
 
     if (!businessId) {
@@ -506,7 +517,7 @@ export default function CafeOrders() {
       } else {
         const creatorValue = getCurrentCreatorValue(user);
         const createPayload = creatorValue ? { ...payload, createdBy: creatorValue } : payload;
-        await api.createSale(createPayload);
+        await saveWithDraftKey((idempotencyKey) => api.createSale(createPayload, { idempotencyKey }));
         setStatus({ type: 'success', message: 'Order created successfully.' });
       }
 
@@ -2095,7 +2106,7 @@ export default function CafeOrders() {
                     <ArrowRight size={14} className="ml-1.5" />
                   </button>
                 ) : (
-                  <button className="btn-primary w-full" type="submit">
+                  <button className="btn-primary w-full" type="submit" disabled={saveOnceBusy}>
                     {dialogPrimaryActionLabel}
                   </button>
                 )}
@@ -2110,7 +2121,7 @@ export default function CafeOrders() {
               <button className="btn-secondary w-full sm:w-auto" type="button" onClick={closeDialog}>
                 Cancel
               </button>
-              <button className="btn-primary w-full sm:w-auto" type="submit">
+              <button className="btn-primary w-full sm:w-auto" type="submit" disabled={saveOnceBusy}>
                 {formMode === 'edit' ? 'Update Order' : 'Save Order'}
               </button>
             </div>

@@ -64,6 +64,7 @@ export default function QuickAmountPad({
   onConfirm,
   submitLabel,
   helperText = '',
+  busy = false,
 }) {
   const { t } = useI18n();
   const resolvedAmount = evaluateQuickExpression(expression);
@@ -124,6 +125,7 @@ export default function QuickAmountPad({
           type="button"
           className="btn-primary h-14 w-full rounded-[24px] text-lg"
           onClick={onConfirm}
+          disabled={busy}
         >
           {submitLabel}
         </button>
