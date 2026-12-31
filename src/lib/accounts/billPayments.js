@@ -59,10 +59,21 @@ export function getPurchaseEntryBillType(record) {
 }
 
 /**
+ * Where a gold loan's Day Book or bank row opens. The row's sourceId is the
+ * loan entry, not the loan, so it opens by the loan number (invoiceNo).
+ */
+export function goldLoanEntryPath(entry) {
+  if (entry?.loanId) return `/app/gold-loans/${encodeURIComponent(entry.loanId)}`;
+  const loanNo = String(entry?.invoiceNo || '').trim();
+  return loanNo ? `/app/gold-loans?loanNo=${encodeURIComponent(loanNo)}` : null;
+}
+
+/**
  * Where a Day Book or bank statement row opens: its bill's page, or the
  * party's statement for a party payment. Staff salaries have no page.
  */
 export function moneyEntryPath(entry) {
+  if (entry?.source === 'gold_loan') return goldLoanEntryPath(entry);
   if (!entry?.sourceId) return null;
   if (entry.source === 'party') {
     return entry.partyId ? `/app/reports?tab=party&partyId=${encodeURIComponent(entry.partyId)}` : null;

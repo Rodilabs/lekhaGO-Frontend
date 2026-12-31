@@ -549,6 +549,18 @@ export const MONEY_TAGS = [
   "financial-statements",
 ];
 
+/**
+ * A gold loan given, paid, topped up, renewed, closed or voided: the loan
+ * lists, and every screen that shows money (Day Book, banks, dashboard,
+ * profit & loss and balance sheet).
+ */
+const GOLD_LOAN_MONEY_TAGS = [
+  "gold-loans",
+  "gold-loan-summary",
+  "reports",
+  ...MONEY_TAGS,
+];
+
 // A write tagged with any of these moved money (a bill, a party payment, a
 // bank, a salary or a day's opening cash), so the MONEY_TAGS go stale too.
 const MONEY_WRITE_TAGS = new Set([
@@ -2666,6 +2678,103 @@ export const api = {
     ),
   listStudentAttendance: (params = {}) =>
     listRequest("/api/students/attendance", params),
+
+  // --- Gold loans add-on (only call when hasGoldLoansAddon) ---
+  // Loan money shows in the Day Book, bank statements, the dashboard and the
+  // accounts reports, so every save that moves money makes those stale too.
+  listGoldLoans: (params = {}, options = {}) =>
+    collectionRequest(
+      "/api/gold-loans",
+      params,
+      listCache(["gold-loans"], CACHE_TTL.short, options),
+    ),
+  getGoldLoanSummary: (options = {}) =>
+    request(
+      "/api/gold-loans/summary",
+      {},
+      listCache(["gold-loans", "gold-loan-summary"], CACHE_TTL.short, options),
+    ),
+  getGoldLoan: (id, { date } = {}, options = {}) =>
+    request(
+      buildListPath(`/api/gold-loans/${encodeURIComponent(id)}`, { date }),
+      {},
+      listCache(["gold-loans", ...detailTags("gold-loan", id)], CACHE_TTL.short, options),
+    ),
+  // Always fresh: the amount owed grows every day.
+  getGoldLoanQuote: (id, { date } = {}) =>
+    request(buildListPath(`/api/gold-loans/${encodeURIComponent(id)}/quote`, { date })),
+  createGoldLoan: (data, { idempotencyKey } = {}) =>
+    keyedPost(
+      "/api/gold-loans",
+      data,
+      idempotencyKey,
+      mutationConfig(GOLD_LOAN_MONEY_TAGS, "parties"),
+    ),
+  updateGoldLoan: (id, data) =>
+    request(
+      `/api/gold-loans/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: JSON.stringify(data) },
+      mutationConfig(["gold-loans", detailTags("gold-loan", id)]),
+    ),
+  payGoldLoan: (id, data, { idempotencyKey } = {}) =>
+    keyedPost(
+      `/api/gold-loans/${encodeURIComponent(id)}/payments`,
+      data,
+      idempotencyKey,
+      mutationConfig(GOLD_LOAN_MONEY_TAGS, detailTags("gold-loan", id)),
+    ),
+  topUpGoldLoan: (id, data, { idempotencyKey } = {}) =>
+    keyedPost(
+      `/api/gold-loans/${encodeURIComponent(id)}/top-ups`,
+      data,
+      idempotencyKey,
+      mutationConfig(GOLD_LOAN_MONEY_TAGS, detailTags("gold-loan", id)),
+    ),
+  renewGoldLoan: (id, data, { idempotencyKey } = {}) =>
+    keyedPost(
+      `/api/gold-loans/${encodeURIComponent(id)}/renew`,
+      data,
+      idempotencyKey,
+      mutationConfig(GOLD_LOAN_MONEY_TAGS, detailTags("gold-loan", id)),
+    ),
+  closeGoldLoan: (id, data, { idempotencyKey } = {}) =>
+    keyedPost(
+      `/api/gold-loans/${encodeURIComponent(id)}/close`,
+      data,
+      idempotencyKey,
+      mutationConfig(GOLD_LOAN_MONEY_TAGS, detailTags("gold-loan", id)),
+    ),
+  voidGoldLoanEntry: (id, txId, data, { idempotencyKey } = {}) =>
+    keyedPost(
+      `/api/gold-loans/${encodeURIComponent(id)}/transactions/${encodeURIComponent(txId)}/void`,
+      data,
+      idempotencyKey,
+      mutationConfig(GOLD_LOAN_MONEY_TAGS, detailTags("gold-loan", id)),
+    ),
+  getGoldLoanSettings: (options = {}) =>
+    request(
+      "/api/gold-loans/settings",
+      {},
+      listCache(["gold-loan-settings"], CACHE_TTL.settings, options),
+    ),
+  updateGoldLoanSettings: (data) =>
+    request(
+      "/api/gold-loans/settings",
+      { method: "PUT", body: JSON.stringify(data) },
+      mutationConfig(["gold-loan-settings"]),
+    ),
+  getGoldLoanClient: (partyId, options = {}) =>
+    request(
+      `/api/gold-loans/clients/${encodeURIComponent(partyId)}`,
+      {},
+      listCache(["gold-loans", `gold-loan-client:${partyId}`], CACHE_TTL.short, options),
+    ),
+  saveGoldLoanClientKyc: (partyId, kyc) =>
+    request(
+      `/api/gold-loans/clients/${encodeURIComponent(partyId)}/kyc`,
+      { method: "PUT", body: JSON.stringify(kyc) },
+      mutationConfig([`gold-loan-client:${partyId}`]),
+    ),
 };
 
 export { toQueryKey };

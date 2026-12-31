@@ -17,6 +17,7 @@ import {
   WalletCards,
   X,
   FileSpreadsheet,
+  Gem,
   Receipt,
   ShoppingBag,
   ShoppingCart,
@@ -82,6 +83,7 @@ const SOURCE_ICONS = {
   income: TrendingUp,
   party: Users,
   staff: UserRound,
+  gold_loan: Gem,
 };
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -911,6 +913,7 @@ function EntrySource({ entry, money, t }) {
   // A payment on part of a bill: say how big the whole bill was.
   const partOfBill = entry.source !== "party"
     && entry.source !== "staff"
+    && entry.source !== "gold_loan"
     && Number(entry.billAmount || 0) > 0
     && Math.abs(Number(entry.billAmount) - Number(entry.amount)) > 0.004;
   return (

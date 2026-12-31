@@ -39,6 +39,7 @@ import { useBusinessSettings } from "../../lib/business/businessSettings.jsx";
 import PartyBillModal from "./PartyBillModal.jsx";
 import PartyServiceBillModal from "./PartyServiceBillModal.jsx";
 import PartyItemsSection from "../../components/accounts/PartyItemsSection.jsx";
+import PartyGoldLoansSection from "../../components/goldLoans/PartyGoldLoansSection.jsx";
 import {
   Plus,
   Bell,
@@ -1856,6 +1857,9 @@ export default function Parties() {
 
               {/* Items on this party's bills (Item × Party report). Folded by default. */}
               <PartyItemsSection key={selectedPartyView.id} party={selectedPartyView} />
+
+              {/* Gold loans add-on: shows only when it is on. Folded by default. */}
+              <PartyGoldLoansSection key={`gold-${selectedPartyView.id}`} party={selectedPartyView} />
             </>
           ) : (
             <p className="text-sm text-secondary-500">{t("parties.noParties")}</p>

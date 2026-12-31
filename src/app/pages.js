@@ -52,3 +52,5 @@ export const StudentEnrollments = lazy(() => import('../pages/students/StudentEn
 export const StudentCourses = lazy(() => import('../pages/students/StudentCourses'));
 export const StudentShifts = lazy(() => import('../pages/students/StudentShifts'));
 export const StudentEnrollmentRedirect = lazy(() => import('../pages/students/StudentEnrollmentRedirect'));
+export const GoldLoans = lazy(() => import('../pages/goldLoans/GoldLoans'));
+export const GoldLoanDetail = lazy(() => import('../pages/goldLoans/GoldLoanDetail'));

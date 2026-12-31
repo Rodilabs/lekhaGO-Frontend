@@ -18,6 +18,7 @@ import { buildSettingsTabPath, ORDER_ATTRIBUTES_SETTINGS_TAB, SUBSCRIPTION_SETTI
 import { broadcastStaleData, useSSE } from '../hooks/useSSE';
 import { APP_REFRESH_EVENT } from '../lib/pwa';
 import StudentsRoute from '../components/students/StudentsRoute.jsx';
+import GoldLoansRoute from '../components/goldLoans/GoldLoansRoute.jsx';
 import SellerStorageFailedNotice from '../components/onlineStore/storage/SellerStorageFailedNotice.jsx';
 import { hasOnlineStoreAddon } from '../lib/onlineStore/access.js';
 import {
@@ -44,6 +45,8 @@ import {
   CashierBilling,
   Dashboard,
   FinancialStatements,
+  GoldLoanDetail,
+  GoldLoans,
   ItemPartyReport,
   PaymentRegister,
   PhoneScanner,
@@ -88,6 +91,12 @@ const ACCOUNTS_REPORT_PAGES = [
   { path: 'reports/balance-sheet', element: <FinancialStatements statement="balance-sheet" /> },
   { path: 'reports/item-party', element: <ItemPartyReport /> },
   { path: 'reports/bill-payments', element: <PaymentRegister /> },
+];
+
+// Gold loans add-on: GoldLoansRoute sends shops without it back to /app.
+const GOLD_LOAN_ROUTES = [
+  { path: 'gold-loans', Page: GoldLoans },
+  { path: 'gold-loans/:loanId', Page: GoldLoanDetail },
 ];
 
 const STUDENT_ROUTES = [
@@ -440,6 +449,21 @@ export default function AppShell() {
                             <StudentsRoute need={need}>
                               <Page />
                             </StudentsRoute>
+                          </RoleGuard>
+                        </EmailActivationRequiredRoute>
+                      )}
+                    />
+                  ))}
+                  {GOLD_LOAN_ROUTES.map(({ path, Page }) => (
+                    <Route
+                      key={path}
+                      path={path}
+                      element={(
+                        <EmailActivationRequiredRoute>
+                          <RoleGuard allowedRoles={OWNER_AND_STAFF_ROLES}>
+                            <GoldLoansRoute>
+                              <Page />
+                            </GoldLoansRoute>
                           </RoleGuard>
                         </EmailActivationRequiredRoute>
                       )}

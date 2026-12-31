@@ -39,10 +39,12 @@ import {
   groupStaffPermissionUiFeatures,
   hasInventoryDependentAccess,
   normalizePermissionMap,
+  omitGoldLoanPermissions,
   omitOwnerOnlyPermissions,
   omitStudentPermissions,
 } from "../../lib/accessControl";
 import { hasStudentsAddon } from "../../lib/students/access";
+import { hasGoldLoansAddon } from "../../lib/goldLoans/access";
 import { formatMaybeDate, todayISODate, WEEKDAY_KEYS } from "../../lib/dates/datetime";
 import { useAuth } from "../../lib/auth";
 import { useBusinessSettings } from "../../lib/business/businessSettings";
@@ -397,13 +399,15 @@ function StaffFormDialog({
     businessProfile?.modules?.hotel === true ||
     businessProfile?.type === "hotel";
   const includeStudentModules = hasStudentsAddon(businessProfile);
+  const includeGoldLoanModules = hasGoldLoansAddon(businessProfile);
   const visibleFeatures = useMemo(
     () => getStaffPermissionUiFeatures(meta.features, {
       includeCafeModules,
       includeHotelModules,
       includeStudentModules,
+      includeGoldLoanModules,
     }),
-    [meta.features, includeCafeModules, includeHotelModules, includeStudentModules],
+    [meta.features, includeCafeModules, includeHotelModules, includeStudentModules, includeGoldLoanModules],
   );
   const ownerOnlyKeys = useMemo(
     () => new Set(getOwnerOnlyPermissionKeys(meta.features)),
@@ -1107,6 +1111,7 @@ export default function StaffManagement({ businessId }) {
   // as the barcode generator. A staff manager sees them read-only.
   const canGrantOwnerOnly = canGrantOwnerOnlyPermissions(role);
   const studentsAddonEnabled = hasStudentsAddon(businessProfile);
+  const goldLoansAddonEnabled = hasGoldLoansAddon(businessProfile);
   const canManageStaff = canManageFeature("staff");
   const canViewStaff = canViewFeature("staff");
 
@@ -1330,9 +1335,13 @@ export default function StaffManagement({ businessId }) {
 
     const enforcedPermissions = enforcePermissionDependencies(form.permissions);
     // Shops without the students add-on keep sending exactly what they sent before.
-    const withAddons = studentsAddonEnabled
+    const withStudents = studentsAddonEnabled
       ? enforcedPermissions
       : omitStudentPermissions(enforcedPermissions);
+    // Same for the gold loans add-on.
+    const withAddons = goldLoansAddonEnabled
+      ? withStudents
+      : omitGoldLoanPermissions(withStudents);
     // A staff manager cannot change owner-only permissions; leave them out so
     // the server keeps what the owner set.
     const finalPermissions = canGrantOwnerOnly

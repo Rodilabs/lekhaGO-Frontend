@@ -24,6 +24,8 @@ import {
 import { CATALOG_KINDS, readCatalogKind } from '@/lib/inventory/catalogKinds.js';
 import { hasOnlineStoreAddon } from '@/lib/onlineStore/access.js';
 import OnlineStoreSettings from '@/components/onlineStore/OnlineStoreSettings.jsx';
+import GoldLoanSettingsPanel from '@/components/goldLoans/GoldLoanSettingsPanel.jsx';
+import { useGoldLoansEnabled } from '@/lib/goldLoans/useGoldLoansAddon.js';
 import { confirmLeave } from '@/lib/onlineStore/unsavedGuard.js';
 import { useI18n } from '../../lib/i18n.jsx';
 import { EMPTY_STAFF_SUMMARY } from '../../lib/business/staff';
@@ -41,6 +43,7 @@ import {
   UNITS_SETTINGS_TAB,
   TABLES_FLOORS_SETTINGS_TAB,
   ONLINE_STORE_SETTINGS_TAB,
+  GOLD_LOANS_SETTINGS_TAB,
 } from '../../lib/business/settingsTabs';
 
 const EMPTY = {
@@ -108,6 +111,9 @@ export default function Settings() {
   const generalLocked = isOwner && !canManageFeature('general-settings');
   const isPersonalFree = Boolean(subscription?.isPersonalFree);
   const onlineStoreEnabled = hasOnlineStoreAddon(businessProfile);
+  // Gold loans add-on: its section shows only when the add-on is on.
+  const goldLoansEnabled = useGoldLoansEnabled();
+  const showGoldLoansTab = goldLoansEnabled && canViewFeature('goldLoans');
 
   const tabs = useMemo(() => {
     const nextTabs = [];
@@ -199,6 +205,14 @@ export default function Settings() {
       });
     }
 
+    if (showGoldLoansTab) {
+      nextTabs.push({
+        key: GOLD_LOANS_SETTINGS_TAB,
+        label: t('goldLoans.settings.tab'),
+        description: t('goldLoans.settings.description'),
+      });
+    }
+
     // Personal workspaces are always free, so there are no plans to manage.
     if (canManageFeature('subscription') && !isPersonalFree) {
       nextTabs.push({
@@ -209,7 +223,7 @@ export default function Settings() {
     }
 
     return nextTabs;
-  }, [canManageFeature, canViewFeature, generalLocked, isOwner, isPersonalFree, onlineStoreEnabled, t]);
+  }, [canManageFeature, canViewFeature, generalLocked, isOwner, isPersonalFree, onlineStoreEnabled, showGoldLoansTab, t]);
 
   const requestedTab = searchParams.get('tab');
   const companyTabs = useMemo(
@@ -961,6 +975,7 @@ export default function Settings() {
       {activeTab === BANKS_SETTINGS_TAB ? <BanksSettingsPanel /> : null}
       {activeTab === ORDER_ATTRIBUTES_SETTINGS_TAB ? <OrderAttributesSettingsPanel /> : null}
       {activeTab === TABLES_FLOORS_SETTINGS_TAB ? <TablesFloorsSettingsPanel /> : null}
+      {activeTab === GOLD_LOANS_SETTINGS_TAB ? <GoldLoanSettingsPanel /> : null}
       {activeTab === ONLINE_STORE_SETTINGS_TAB ? (
         <OnlineStoreSettings
           canManage={canManageFeature('settings')}

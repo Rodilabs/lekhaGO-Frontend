@@ -12,6 +12,7 @@ export const moneyTrailEn = {
     income: 'Income',
     party: 'Party payment',
     staff: 'Staff',
+    gold_loan: 'Gold loan',
   },
   bill: {
     title: 'Payments on this bill',
@@ -139,6 +140,7 @@ export const moneyTrailNe = {
     income: 'आम्दानी',
     party: 'पार्टी भुक्तानी',
     staff: 'कर्मचारी',
+    gold_loan: 'सुन धितो ऋण',
   },
   bill: {
     title: 'यो बिलका भुक्तानीहरू',

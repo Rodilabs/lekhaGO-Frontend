@@ -9,6 +9,7 @@ import {
   withOwnProfileNavItem,
 } from "@/lib/accessControl";
 import { getStudentAccess } from "@/lib/students/access.js";
+import { useGoldLoansAddonVersion } from "@/lib/goldLoans/useGoldLoansAddon.js";
 import { NAV_ROLE_MAP, groupNavItems } from "./navConfig.js";
 
 export function useAppNavigation() {
@@ -16,6 +17,8 @@ export function useAppNavigation() {
   const { role, hasFeatureAccess, canManageFeature, accessControl } = useAuth();
   const { businessProfile } = useBusinessSettings();
   const isGeneralStaff = accessControl?.staffCategory === "general_staff";
+  // Re-read the menu when the gold loans add-on turns out to be switched off.
+  const goldLoansAddonVersion = useGoldLoansAddonVersion();
 
   const visibleNavItems = useMemo(() => {
     const rawNavigation = getNavigationForBusinessType(
@@ -59,6 +62,7 @@ export function useAppNavigation() {
       if (item?.key === "attendance") return { ...item, label: t("nav.attendance") };
       if (item?.key === "staff") return { ...item, label: t("nav.staff") };
       if (item?.key === "quickPos") return { ...item, label: t("nav.quickPos") || item.label };
+      if (item?.key === "goldLoans") return { ...item, label: t("goldLoans.title") };
       if (item?.key === "sales" && String(item?.route || "").includes("/sales")) {
         return { ...item, label: t("nav.salesInvoices") };
       }
@@ -102,7 +106,7 @@ export function useAppNavigation() {
       membershipId,
       label: t("nav.profile"),
     });
-  }, [accessControl, businessProfile, canManageFeature, hasFeatureAccess, isGeneralStaff, role, t]);
+  }, [accessControl, businessProfile, canManageFeature, goldLoansAddonVersion, hasFeatureAccess, isGeneralStaff, role, t]);
 
   const navGroups = useMemo(() => groupNavItems(visibleNavItems), [visibleNavItems]);
 
