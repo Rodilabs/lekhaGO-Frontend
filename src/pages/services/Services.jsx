@@ -1158,7 +1158,12 @@ export default function Services() {
       setFormNotice({ type: "error", message: t("errors.businessIdRequired") });
       return;
     }
-    // Customer is optional for services (walk-in support)
+    // New service orders must always be linked to a customer or party.
+    if (!editingId && !String(header.partyId || selectedParty?.id || "").trim()) {
+      setFormNotice({ type: "error", message: t("errors.customerRequired") });
+      setMobileStep("details");
+      return;
+    }
     const invalidPart = chargeableItems.find(
       (i) => i.itemType === "part" && !i.productId,
     );
@@ -1267,6 +1272,7 @@ export default function Services() {
       );
       const payload = {
         ...headerFields,
+        partyId: selectedParty?.id || headerFields.partyId,
         deliveryDate: hasDeliveryDate ? (header.deliveryDate || todayISODate()) : null,
         tableId: header.tableId || null,
         storeType,
