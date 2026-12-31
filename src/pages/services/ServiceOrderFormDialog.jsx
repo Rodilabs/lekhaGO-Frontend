@@ -184,8 +184,8 @@ export default function ServiceOrderFormDialog({
                             <label className="label">
                               {t("services.customer")}
                             </label>
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-secondary-400">
-                              {t("common.optional")}
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600">
+                              {t("errors.customerRequired")}
                             </span>
                           </div>
                           <div ref={partyPickerRef} className="relative mt-2">
