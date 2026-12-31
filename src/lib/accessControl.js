@@ -25,6 +25,7 @@ const PERMISSION_KEYS = [
   'barcodes',
   'students',
   'studentAttendance',
+  'goldLoans',
 ];
 
 /**
@@ -66,6 +67,7 @@ const PARTY_DEPENDENT_PERMISSION_KEYS = [
 const CAFE_PERMISSION_KEYS = new Set(['tables', 'orders', 'billing', 'kitchen']);
 const HOTEL_PERMISSION_KEYS = new Set(['frontDesk', 'housekeeping']);
 const STUDENT_PERMISSION_KEYS = new Set(['students', 'studentAttendance']);
+const GOLD_LOAN_PERMISSION_KEYS = new Set(['goldLoans']);
 
 /** Permission keys hidden from the staff permission editor unless cafe/hotel modules are on. */
 const STAFF_PERMISSION_UI_HIDDEN_KEYS = new Set([
@@ -78,6 +80,7 @@ const STAFF_PERMISSION_UI_HIDDEN_KEYS = new Set([
   'housekeeping',
   'students',
   'studentAttendance',
+  'goldLoans',
 ]);
 
 /** Preferred display order for the staff permission editor. */
@@ -106,6 +109,7 @@ const STAFF_PERMISSION_UI_ORDER = [
   'housekeeping',
   'students',
   'studentAttendance',
+  'goldLoans',
 ];
 
 export const STAFF_PERMISSION_UI_GROUPS = [
@@ -116,6 +120,7 @@ export const STAFF_PERMISSION_UI_GROUPS = [
   { id: 'cafe', keys: ['tables', 'orders', 'billing', 'kitchen'] },
   { id: 'hotel', keys: ['frontDesk', 'housekeeping'] },
   { id: 'students', keys: ['students', 'studentAttendance'] },
+  { id: 'goldLoans', keys: ['goldLoans'] },
 ];
 
 const FEATURE_PERMISSION_MAP = {
@@ -156,6 +161,7 @@ const FEATURE_PERMISSION_MAP = {
   barcodes: 'barcodes',
   students: 'students',
   studentAttendance: 'studentAttendance',
+  goldLoans: 'goldLoans',
   // Online store add-on: website orders become sales, so the server checks
   // the Sales permission for them.
   onlineOrders: 'sales',
@@ -182,6 +188,9 @@ const SUBSCRIPTION_FEATURE_ALIASES = {
   // The online store add-on is switched on per business; its orders become
   // sales, so the plan's sales feature covers it.
   onlineOrders: 'sales',
+  // The gold loans add-on is switched on per business by a platform admin;
+  // plans do not gate it separately, it only needs the app to be usable.
+  goldLoans: 'dashboard',
 };
 
 function asObject(value) {
@@ -258,6 +267,7 @@ export function getStaffPermissionUiFeatures(features = [], {
   includeCafeModules = false,
   includeHotelModules = false,
   includeStudentModules = false,
+  includeGoldLoanModules = false,
 } = {}) {
   const byKey = new Map();
 
@@ -276,9 +286,11 @@ export function getStaffPermissionUiFeatures(features = [], {
     const isCafeKey = CAFE_PERMISSION_KEYS.has(permissionKey) || CAFE_PERMISSION_KEYS.has(rawKey);
     const isHotelKey = HOTEL_PERMISSION_KEYS.has(permissionKey) || HOTEL_PERMISSION_KEYS.has(rawKey);
     const isStudentKey = STUDENT_PERMISSION_KEYS.has(permissionKey) || STUDENT_PERMISSION_KEYS.has(rawKey);
+    const isGoldLoanKey = GOLD_LOAN_PERMISSION_KEYS.has(permissionKey) || GOLD_LOAN_PERMISSION_KEYS.has(rawKey);
     const allowHidden = (includeCafeModules && isCafeKey)
       || (includeHotelModules && isHotelKey)
-      || (includeStudentModules && isStudentKey);
+      || (includeStudentModules && isStudentKey)
+      || (includeGoldLoanModules && isGoldLoanKey);
     if (
       (STAFF_PERMISSION_UI_HIDDEN_KEYS.has(permissionKey) || STAFF_PERMISSION_UI_HIDDEN_KEYS.has(rawKey))
       && !allowHidden
@@ -587,6 +599,15 @@ export function omitStudentPermissions(permissions) {
   if (!source) return permissions;
   const next = { ...source };
   STUDENT_PERMISSION_KEYS.forEach((key) => { delete next[key]; });
+  return next;
+}
+
+/** Drop the gold loans add-on key, so shops without it send the same payload as before. */
+export function omitGoldLoanPermissions(permissions) {
+  const source = asObject(permissions);
+  if (!source) return permissions;
+  const next = { ...source };
+  GOLD_LOAN_PERMISSION_KEYS.forEach((key) => { delete next[key]; });
   return next;
 }
 

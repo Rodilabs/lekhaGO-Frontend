@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { studentsEn } from './students/strings.js';
+import { goldLoansEn } from './goldLoans/strings.js';
 import { onlineOrdersEn, onlineOrdersNe } from './onlineStore/strings.js';
 import { accountsEn, accountsNe } from './accounts/strings.js';
 import { openingCashEn, openingCashNe } from './finance/openingCashStrings.js';
@@ -490,6 +491,7 @@ const dictionaries = {
         cafe: 'Cafe / restaurant',
         students: 'Students',
         online: 'Online store',
+        goldLoans: 'Gold loans',
         more: 'More',
       },
       tutorPreset: 'Use Tutor preset (attendance only)',
@@ -501,6 +503,7 @@ const dictionaries = {
         cafe: 'Tables, kitchen orders, and billing counter.',
         students: 'Tutors usually get Student attendance only; they never see fees.',
         online: 'Orders from the shop website. Manage lets staff confirm, send and cancel them.',
+        goldLoans: 'View shows loans and clients. Manage also gives loans, takes payments, tops up, renews, closes and voids.',
         more: 'Additional modules for this business.',
       },
       permissionFeatures: {
@@ -3140,6 +3143,7 @@ const dictionaries = {
       },
     },
     students: studentsEn,
+    goldLoans: goldLoansEn,
     onlineOrders: onlineOrdersEn,
     accounts: accountsEn,
     openingCash: openingCashEn,
