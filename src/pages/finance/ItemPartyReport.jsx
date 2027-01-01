@@ -183,18 +183,18 @@ export default function ItemPartyReport() {
             }}
           >
             <input
-              className="input min-w-0 flex-1"
+              className="input-compact h-9 min-w-0 flex-1 py-1.5 text-base md:text-sm"
               value={searchDraft}
               placeholder={t('accounts.itemParty.searchPlaceholder')}
               onChange={(event) => setSearchDraft(event.target.value)}
               aria-label={t('accounts.common.search')}
             />
-            <button type="submit" className="btn-primary min-h-[40px] shrink-0 gap-2 px-3 text-sm">
-              <Search size={14} /> <span className="hidden sm:inline">{t('accounts.common.search')}</span>
+            <button type="submit" className="btn-primary h-9 shrink-0 gap-1.5 px-3 py-0 text-xs md:py-0">
+              <Search size={13} /> <span className="hidden sm:inline">{t('accounts.common.search')}</span>
             </button>
           </form>
           <select
-            className="input"
+            className="input-compact h-9 w-full self-start py-1 text-base md:text-sm"
             value={filters.sort}
             aria-label={t('accounts.itemParty.sortLabel')}
             onChange={(event) => update({ sort: event.target.value })}

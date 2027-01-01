@@ -1644,7 +1644,7 @@ export default function Parties() {
 
               <div
                 ref={txListScrollRef}
-                className="max-h-[calc((7.5rem*10)+(0.5rem*9))] space-y-2 overflow-y-auto overscroll-contain pr-1"
+                className="max-h-[min(70vh,calc((7.5rem*10)+(0.5rem*9)))] space-y-2 overflow-y-auto pr-1"
               >
                 {statementLoading ? (
                   <p className="py-3 text-sm text-secondary-500">

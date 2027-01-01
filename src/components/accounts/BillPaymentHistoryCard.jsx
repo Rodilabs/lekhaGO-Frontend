@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { HandCoins, History, Loader2 } from 'lucide-react';
 import ReceivePaymentDialog from './ReceivePaymentDialog.jsx';
@@ -9,11 +9,16 @@ import { FEATURE_DISABLED, useAccountsReportAccess } from '@/lib/accounts/access
 import { isMoneyOutBill } from '@/lib/accounts/bills.js';
 import { useReportFormat } from '@/lib/accounts/format.js';
 import { useReportQuery } from '@/lib/accounts/useReportQuery.js';
-import { distinctPaymentMethods, getBillPayments } from '@/lib/accounts/billPayments.js';
+import { distinctPaymentMethods, filterEntriesByMethod, getBillPayments } from '@/lib/accounts/billPayments.js';
 
 // Always asks the server: this card is opened one bill at a time and must
 // show a payment the moment it is saved.
 const fetchHistory = (params) => api.billPaymentHistory(params.type, params.id, { force: true });
+
+// How long "Payment saved." stays on screen.
+export const SAVED_NOTICE_MS = 3000;
+// Rows shown at first, and added each time the end of the list scrolls into view.
+export const HISTORY_PAGE_SIZE = 20;
 
 function PaymentSource({ entry, billType, partyId }) {
   const { t } = useI18n();
@@ -51,7 +56,16 @@ function PaymentSource({ entry, billType, partyId }) {
  * GET /api/reports/bill-payments/:type/:id. Change `refreshKey` to reload it
  * (after the bill is edited, for instance).
  */
-export default function BillPaymentHistoryCard({ type, id, refreshKey = '', className = '', onPaymentSaved }) {
+export default function BillPaymentHistoryCard({
+  type,
+  id,
+  refreshKey = '',
+  className = '',
+  onPaymentSaved,
+  methodFilter = '',
+  methodFilterLabel = '',
+  onShowAllMethods,
+}) {
   const { t } = useI18n();
   const { canManageFeature } = useAuth();
   const access = useAccountsReportAccess();
@@ -64,6 +78,38 @@ export default function BillPaymentHistoryCard({ type, id, refreshKey = '', clas
     { enabled: Boolean(type && id) && access.payments },
   );
 
+  const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
+  const sentinelRef = useRef(null);
+
+  // "Payment saved." goes away by itself after a few seconds.
+  useEffect(() => {
+    if (!savedNotice) return undefined;
+    const timer = setTimeout(() => setSavedNotice(false), SAVED_NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [savedNotice]);
+
+  // A new bill or a new Paid by choice starts again from the top.
+  useEffect(() => {
+    setVisibleCount(HISTORY_PAGE_SIZE);
+  }, [type, id, methodFilter]);
+
+  const allEntries = Array.isArray(data?.entries) ? data.entries : [];
+  const filteredEntries = filterEntriesByMethod(allEntries, methodFilter);
+  const hasMore = filteredEntries.length > visibleCount;
+
+  // Show more rows when the end of the list scrolls into view.
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!hasMore || !sentinel || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver((items) => {
+      if (items.some((item) => item.isIntersecting)) {
+        setVisibleCount((count) => count + HISTORY_PAGE_SIZE);
+      }
+    }, { rootMargin: '200px 0px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, visibleCount]);
+
   const handleSaved = useCallback(() => {
     setReceiveOpen(false);
     setSavedNotice(true);
@@ -74,7 +120,7 @@ export default function BillPaymentHistoryCard({ type, id, refreshKey = '', clas
   if (!type || !id || !access.payments || error?.code === FEATURE_DISABLED) return null;
 
   const bill = data?.bill || {};
-  const entries = Array.isArray(data?.entries) ? data.entries : [];
+  const entries = filteredEntries.slice(0, visibleCount);
   const totals = data?.totals || {};
   const party = bill.party || null;
   const due = Number(totals.due || 0);
@@ -107,6 +153,19 @@ export default function BillPaymentHistoryCard({ type, id, refreshKey = '', clas
         <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300" role="status">
           {t('accounts.payments.saved')}
         </p>
+      ) : null}
+
+      {methodFilter ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-primary/5 px-3 py-2 text-xs" data-testid="bill-history-method-filter">
+          <span className="font-semibold text-ink dark:text-slate-100">
+            {t('accounts.payments.onlyMethod', { method: methodFilterLabel || methodFilter })}
+          </span>
+          {onShowAllMethods ? (
+            <button type="button" className="font-semibold text-primary hover:underline" onClick={onShowAllMethods}>
+              {t('accounts.payments.allTransactions')}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {error ? (
@@ -166,13 +225,26 @@ export default function BillPaymentHistoryCard({ type, id, refreshKey = '', clas
                     </tr>
                   );
                 })}
-                {entries.length <= 1 ? (
+                {filteredEntries.length <= 1 ? (
                   <tr>
-                    <td colSpan={4} className="py-3 text-center text-xs text-secondary-500">{t('accounts.payments.empty')}</td>
+                    <td colSpan={4} className="py-3 text-center text-xs text-secondary-500">
+                      {methodFilter ? t('accounts.payments.emptyMethod') : t('accounts.payments.empty')}
+                    </td>
                   </tr>
                 ) : null}
               </tbody>
             </table>
+            {hasMore ? (
+              <div ref={sentinelRef} className="flex justify-center py-3" data-testid="bill-history-more">
+                <button
+                  type="button"
+                  className="text-xs font-semibold text-primary hover:underline"
+                  onClick={() => setVisibleCount((count) => count + HISTORY_PAGE_SIZE)}
+                >
+                  {t('pagination.loadMore')}
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
