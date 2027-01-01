@@ -47,10 +47,13 @@ export default function ClientPicker({ value, onChange, disabled = false }) {
 
   if (mode === 'new') {
     return (
-      <div className="space-y-3 rounded-2xl border border-secondary-200/70 p-3 dark:border-slate-800/60">
-        <div className="flex items-center justify-between">
-          <p className="text-sm font-semibold text-ink">{t('goldLoans.newLoan.newClient')}</p>
-          <button type="button" className="text-xs font-semibold text-primary" onClick={() => onChange({ mode: 'existing', party: null })} disabled={disabled}>
+      <div className="space-y-3 rounded-2xl border border-secondary-200/80 bg-white p-4 dark:border-slate-700 dark:bg-slate-900/40">
+        <div className="flex items-center justify-between gap-3">
+          <p className="flex items-center gap-2 text-sm font-semibold text-ink">
+            <UserPlus size={16} className="text-primary" aria-hidden />
+            {t('goldLoans.newLoan.newClient')}
+          </p>
+          <button type="button" className="min-h-[36px] rounded-full px-3 text-sm font-semibold text-primary hover:bg-primary/5" onClick={() => onChange({ mode: 'existing', party: null })} disabled={disabled}>
             {t('goldLoans.newLoan.pickExisting')}
           </button>
         </div>
@@ -74,14 +77,19 @@ export default function ClientPicker({ value, onChange, disabled = false }) {
 
   if (picked) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-2xl border border-secondary-200/70 px-3 py-2.5 dark:border-slate-800/60">
-        <div className="min-w-0">
-          <p className="truncate font-semibold text-ink">{picked.name}</p>
-          {picked.phone ? <p className="text-xs text-secondary-500">{picked.phone}</p> : null}
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary/5 px-4 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/15 font-semibold text-primary" aria-hidden>
+            {(picked.name || '?').trim().charAt(0).toUpperCase()}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-ink">{picked.name}</p>
+            {picked.phone ? <p className="text-sm text-secondary-500">{picked.phone}</p> : null}
+          </div>
         </div>
         {!disabled ? (
-          <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => onChange({ mode: 'existing', party: null })}>
-            <X size={13} />
+          <button type="button" className="btn-ghost min-h-[36px] shrink-0 gap-1.5 bg-white px-3 text-xs dark:bg-slate-900" onClick={() => onChange({ mode: 'existing', party: null })}>
+            <X size={14} aria-hidden />
             {t('goldLoans.newLoan.change')}
           </button>
         ) : null}
@@ -98,10 +106,11 @@ export default function ClientPicker({ value, onChange, disabled = false }) {
   return (
     <div className="space-y-2">
       <div className="relative">
-        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-secondary-400" aria-hidden />
+        <Search size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-secondary-400" aria-hidden />
         <input
           id="gl-client-search"
-          className="input pl-9"
+          aria-label={t('goldLoans.newLoan.searchClient')}
+          className="input !py-3 !pl-11"
           placeholder={t('goldLoans.newLoan.searchClient')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -117,7 +126,7 @@ export default function ClientPicker({ value, onChange, disabled = false }) {
                 type="button"
                 role="option"
                 aria-selected="false"
-                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-mist"
+                className="flex min-h-[48px] w-full items-center justify-between gap-3 px-4 py-2 text-left hover:bg-primary/5"
                 onClick={() => {
                   onChange({ mode: 'existing', party });
                   setQuery('');
@@ -132,8 +141,8 @@ export default function ClientPicker({ value, onChange, disabled = false }) {
       ) : debounced.trim() && !loading ? (
         <p className="text-xs text-secondary-500">{t('goldLoans.newLoan.noMatches')}</p>
       ) : null}
-      <button type="button" className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary" onClick={newFromQuery} disabled={disabled}>
-        <UserPlus size={15} />
+      <button type="button" className="inline-flex min-h-[40px] items-center gap-2 rounded-full px-1 text-sm font-semibold text-primary hover:underline" onClick={newFromQuery} disabled={disabled}>
+        <UserPlus size={16} aria-hidden />
         {t('goldLoans.newLoan.newClient')}
       </button>
     </div>

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import Notice from '@/components/ui/Notice';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n.jsx';
 import { useOptionalSnackbar } from '@/lib/snackbar.jsx';
 import useSubmitOnce from '@/hooks/useSubmitOnce';
 import { useGoldLoansModule } from './useGoldLoansModule';
-import { MoneyHelp } from './LoanBits';
+import { LoadingRows, MoneyHelp } from './LoanBits';
 
 const FIELDS = ['interestRate', 'ratePeriod', 'countingUnit', 'minimumDays', 'termMonths', 'ltvWarnPercent'];
 const NUMERIC = new Set(['interestRate', 'minimumDays', 'termMonths', 'ltvWarnPercent']);
@@ -64,7 +65,7 @@ export default function GoldLoanSettingsPanel() {
   return (
     <div className="card space-y-4" data-testid="gold-loan-settings">
       <Notice tone="info" title={t('goldLoans.settings.intro')} />
-      {!canManage ? <p className="text-xs text-secondary-500">{t('goldLoans.settings.viewOnly')}</p> : null}
+      {!canManage ? <p className="text-sm text-secondary-500">{t('goldLoans.settings.viewOnly')}</p> : null}
       {error ? <Notice tone="error" title={error} /> : null}
       {form ? (
         <form className="space-y-4" onSubmit={submit} noValidate>
@@ -90,7 +91,7 @@ export default function GoldLoanSettingsPanel() {
             <div>
               <label className="label" htmlFor="gls-min-days">{t('goldLoans.settings.minimumDays')}</label>
               <input id="gls-min-days" className="input" type="number" min="0" step="1" value={form.minimumDays} onChange={(event) => update({ minimumDays: event.target.value })} disabled={disabled} />
-              <p className="mt-1 text-[11px] text-secondary-500">{t('goldLoans.settings.minimumDaysHint')}</p>
+              <p className="mt-1.5 text-xs text-secondary-500">{t('goldLoans.settings.minimumDaysHint')}</p>
             </div>
             <div>
               <label className="label" htmlFor="gls-term">{t('goldLoans.settings.termMonths')}</label>
@@ -99,17 +100,20 @@ export default function GoldLoanSettingsPanel() {
             <div>
               <label className="label" htmlFor="gls-ltv">{t('goldLoans.settings.ltvWarnPercent')}</label>
               <input id="gls-ltv" className="input" type="number" min="0" max="100" step="any" value={form.ltvWarnPercent} onChange={(event) => update({ ltvWarnPercent: event.target.value })} disabled={disabled} />
-              <p className="mt-1 text-[11px] text-secondary-500">{t('goldLoans.settings.ltvHint')}</p>
+              <p className="mt-1.5 text-xs text-secondary-500">{t('goldLoans.settings.ltvHint')}</p>
             </div>
           </div>
           {canManage ? (
             <div className="flex justify-end">
-              <button type="submit" className="btn-primary" disabled={saving}>{saving ? t('goldLoans.form.saving') : t('goldLoans.form.save')}</button>
+              <button type="submit" className="btn-primary min-h-[44px] gap-2" disabled={saving}>
+                {saving ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
+                {saving ? t('goldLoans.form.saving') : t('goldLoans.form.save')}
+              </button>
             </div>
           ) : null}
         </form>
       ) : !error ? (
-        <p className="text-sm text-secondary-500">{t('common.loading')}</p>
+        <LoadingRows rows={2} label={t('common.loading')} />
       ) : null}
       <MoneyHelp />
     </div>

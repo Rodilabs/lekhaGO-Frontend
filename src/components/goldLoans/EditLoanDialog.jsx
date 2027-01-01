@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog.tsx';
+import FlexibleDateInput from '@/components/form/FlexibleDateInput.jsx';
 import Notice from '@/components/ui/Notice';
 import { api } from '@/lib/api';
 import { useI18n } from '@/lib/i18n.jsx';
@@ -92,29 +94,30 @@ export default function EditLoanDialog({ isOpen, loan, onClose, onSaved }) {
       size="xl"
       closeOnOverlayClick={false}
       footer={(
-        <div className="flex justify-end gap-2">
-          <button type="button" className="btn-secondary" onClick={close} disabled={saving}>{t('goldLoans.form.cancel')}</button>
-          <button type="submit" form="gold-loan-edit-form" className="btn-primary" disabled={saving}>
+        <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end">
+          <button type="button" className="btn-secondary min-h-[44px]" onClick={close} disabled={saving}>{t('goldLoans.form.cancel')}</button>
+          <button type="submit" form="gold-loan-edit-form" className="btn-primary min-h-[44px] gap-2" disabled={saving}>
+            {saving ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
             {saving ? t('goldLoans.form.saving') : t('goldLoans.form.save')}
           </button>
         </div>
       )}
     >
-      <form id="gold-loan-edit-form" className="space-y-4" onSubmit={submit} noValidate>
-        <p className="text-sm text-secondary-600">{t('goldLoans.edit.hint')}</p>
+      <form id="gold-loan-edit-form" className="space-y-5" onSubmit={submit} noValidate>
+        <p className="rounded-xl bg-secondary-50 px-3 py-2.5 text-sm text-secondary-600 dark:bg-slate-800/60">{t('goldLoans.edit.hint')}</p>
         {error ? <Notice tone="error" title={error} /> : null}
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label className="label" htmlFor="gl-edit-due">{t('goldLoans.detail.dueDate')}</label>
-            <input id="gl-edit-due" className="input" type="date" min={loan?.startDate} value={dueDate} onChange={(event) => setDueDate(event.target.value)} disabled={saving} />
+            <FlexibleDateInput id="gl-edit-due" value={dueDate} onChange={(event) => setDueDate(event.target.value)} disabled={saving} />
           </div>
           <div>
             <label className="label" htmlFor="gl-edit-note">{t('goldLoans.detail.note')}</label>
             <input id="gl-edit-note" className="input" maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} disabled={saving} />
           </div>
         </div>
-        <div className="space-y-2">
-          <p className="label">{t('goldLoans.items.title')}</p>
+        <div className="space-y-3">
+          <p className="text-sm font-semibold text-ink">{t('goldLoans.items.title')}</p>
           <ItemsEditor
             items={items}
             onChange={setItems}
@@ -123,7 +126,7 @@ export default function EditLoanDialog({ isOpen, loan, onClose, onSaved }) {
             showTotal={false}
           />
           {!canAddPieces ? null : (
-            <p className="text-[11px] text-secondary-500">{t('goldLoans.edit.addPiece')}</p>
+            <p className="text-xs text-secondary-500">{t('goldLoans.edit.addPiece')}</p>
           )}
         </div>
       </form>
