@@ -421,7 +421,7 @@ export default function GoldLoanDetail() {
                   value={money(principalLeft(figures))}
                 />
                 <FigureRow
-                  label={t('goldLoans.detail.interestDue', { days: toNumber(figures.days), rule: shortRate(loan) })}
+                  label={t('goldLoans.detail.interestDue', { days: toNumber(figures.days), rule: shortRate(loan, t) })}
                   hint={figures.chargedThrough && figures.asOf && figures.chargedThrough > figures.asOf
                     ? t('goldLoans.detail.chargedThrough', { date: dateText(figures.chargedThrough) })
                     : null}

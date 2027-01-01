@@ -70,10 +70,12 @@ export function rulesText(loan, t) {
   return parts.join(', ');
 }
 
-/** "2%/month" for the interest line. */
-export function shortRate(loan) {
+/** "2%/month" for the interest line, in the chosen language. */
+export function shortRate(loan, t) {
   if (!loan) return '';
-  return `${toNumber(loan.interestRate)}%/${loan.ratePeriod === 'year' ? 'year' : 'month'}`;
+  const rate = toNumber(loan.interestRate);
+  const key = loan.ratePeriod === 'year' ? 'goldLoans.rules.shortPerYear' : 'goldLoans.rules.shortPerMonth';
+  return t ? t(key, { rate }) : `${rate}%/${loan.ratePeriod === 'year' ? 'year' : 'month'}`;
 }
 
 /** The plain-words explanation of how loan money works, folded away until asked for. */
