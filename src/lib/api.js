@@ -1427,8 +1427,11 @@ export const api = {
       ]),
     ),
 
-  createService: (data, { idempotencyKey } = {}) =>
-    keyedPost(
+  createService: (data, { idempotencyKey } = {}) => {
+    if (!String(data?.partyId || "").trim()) {
+      return Promise.reject(new Error("Select a customer or party before creating a service."));
+    }
+    return keyedPost(
       "/api/services",
       data,
       idempotencyKey,
@@ -1441,7 +1444,8 @@ export const api = {
         "party-statements",
         "banks",
       ]),
-    ),
+    );
+  },
   getService: (id) =>
     request(
       `/api/services/${id}`,
