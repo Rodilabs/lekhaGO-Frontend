@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Printer } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Loader2, PackageCheck, Printer, TriangleAlert } from 'lucide-react';
 import { Dialog } from '@/components/ui/Dialog.tsx';
 import Notice from '@/components/ui/Notice';
 import PaymentMethodFields from '@/components/form/PaymentMethodFields.jsx';
@@ -12,21 +12,36 @@ import { buildPaymentPayload, requiresBankSelection } from '@/lib/money/payments
 import { shopTodayISO } from '@/lib/dates/shopDay';
 import useDraftKey from '@/hooks/useDraftKey';
 import useSubmitOnce from '@/hooks/useSubmitOnce';
-import { toNumber } from '@/lib/goldLoans/format';
-import { FigureRow, LoanDate, useMoney } from './LoanBits';
+import { formatTolaLal, toNumber } from '@/lib/goldLoans/format';
+import { AmountInput, FigureRow, LoanDate, OptionalLabel, SavedPanel, useMoney } from './LoanBits';
 import { ReleaseReceipt, useLoanPrint } from './LoanPrints';
 import { QuoteFigures } from './PaymentDialog';
 import useLoanQuote from './useLoanQuote';
 import { useGoldLoansModule } from './useGoldLoansModule';
 
-function DialogButtons({ formId, saving, disabled = false, onCancel, submitLabel }) {
+function DialogButtons({ formId, saving, disabled = false, onCancel, submitLabel, danger = false, cancelLabel }) {
   const { t } = useI18n();
   return (
-    <div className="flex justify-end gap-2">
-      <button type="button" className="btn-secondary" onClick={onCancel} disabled={saving}>{t('goldLoans.form.cancel')}</button>
-      <button type="submit" form={formId} className="btn-primary" disabled={saving || disabled}>
+    <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end">
+      <button type="button" className="btn-secondary min-h-[44px]" onClick={onCancel} disabled={saving}>{cancelLabel || t('goldLoans.form.cancel')}</button>
+      <button
+        type="submit"
+        form={formId}
+        className={`btn-primary min-h-[44px] gap-2 ${danger ? '!bg-rose-600 hover:!bg-rose-700' : ''}`}
+        disabled={saving || disabled}
+      >
+        {saving ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         {saving ? t('goldLoans.form.saving') : (submitLabel || t('goldLoans.form.save'))}
       </button>
+    </div>
+  );
+}
+
+function DoneButton({ onClick }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex w-full justify-end sm:w-auto">
+      <button type="button" className="btn-primary min-h-[44px] w-full sm:w-auto" onClick={onClick}>{t('goldLoans.form.close')}</button>
     </div>
   );
 }
@@ -106,36 +121,30 @@ export function TopUpDialog({ isOpen, loan, onClose, onSaved }) {
       onClose={close}
       title={`${t('goldLoans.topUp.title')} · ${loan?.loanNo || ''}`}
       size="md"
-      footer={warnings ? (
-        <div className="flex justify-end"><button type="button" className="btn-primary" onClick={close}>{t('goldLoans.form.close')}</button></div>
-      ) : <DialogButtons formId="gold-loan-topup-form" saving={saving} onCancel={close} />}
+      footer={warnings ? <DoneButton onClick={close} /> : (
+        <DialogButtons formId="gold-loan-topup-form" saving={saving} onCancel={close} submitLabel={t('goldLoans.topUp.submit')} />
+      )}
     >
       {warnings ? (
         <div className="space-y-3">
-          <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 p-4 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">
-            <CheckCircle2 size={22} />
-            <p className="font-semibold">{t('goldLoans.topUp.saved')}</p>
-          </div>
+          <SavedPanel icon={CheckCircle2} title={t('goldLoans.topUp.saved')} />
           {warnings.map((warning) => <Notice key={warning.code || warning.message} tone="warn" title={warning.message} />)}
         </div>
       ) : (
-        <form id="gold-loan-topup-form" className="space-y-4" onSubmit={submit} noValidate>
-          <p className="text-sm text-secondary-600">{t('goldLoans.topUp.hint')}</p>
+        <form id="gold-loan-topup-form" className="space-y-5" onSubmit={submit} noValidate>
+          <p className="rounded-xl bg-secondary-50 px-3 py-2.5 text-sm text-secondary-600 dark:bg-slate-800/60">{t('goldLoans.topUp.hint')}</p>
           {error ? <Notice tone="error" title={error} /> : null}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <DateField id="gl-topup-date" value={form.date} onChange={(date) => update({ date })} disabled={saving} />
-            <div>
-              <label className="label" htmlFor="gl-topup-amount">{t('goldLoans.form.amount')}</label>
-              <input id="gl-topup-amount" className="input" type="number" min="0" step="any" inputMode="decimal" value={form.amount || ''} onChange={(event) => update({ amount: event.target.value })} disabled={saving} autoFocus />
-            </div>
-          </div>
+          <AmountInput id="gl-topup-amount" label={t('goldLoans.topUp.amount')} value={form.amount || ''} onChange={(amount) => update({ amount })} disabled={saving} autoFocus />
           <PaymentMethodFields
             value={{ paymentMethod: form.paymentMethod, bankId: form.bankId }}
             onChange={(next) => update({ paymentMethod: next.paymentMethod, bankId: next.bankId || '' })}
           />
-          <div>
-            <label className="label" htmlFor="gl-topup-note">{t('goldLoans.form.note')}</label>
-            <input id="gl-topup-note" className="input" maxLength={500} value={form.note || ''} onChange={(event) => update({ note: event.target.value })} disabled={saving} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <DateField id="gl-topup-date" value={form.date} onChange={(date) => update({ date })} disabled={saving} />
+            <div>
+              <OptionalLabel htmlFor="gl-topup-note">{t('goldLoans.form.note')}</OptionalLabel>
+              <input id="gl-topup-note" className="input" maxLength={500} value={form.note || ''} onChange={(event) => update({ note: event.target.value })} disabled={saving} />
+            </div>
           </div>
         </form>
       )}
@@ -210,33 +219,45 @@ export function RenewDialog({ isOpen, loan, onClose, onSaved }) {
       onClose={close}
       title={confirming ? t('goldLoans.renew.confirmTitle') : `${t('goldLoans.renew.title')} · ${loan?.loanNo || ''}`}
       size="md"
-      footer={<DialogButtons formId="gold-loan-renew-form" saving={saving} onCancel={confirming ? () => setConfirming(false) : close} submitLabel={t('goldLoans.renew.submit')} />}
+      footer={(
+        <DialogButtons
+          formId="gold-loan-renew-form"
+          saving={saving}
+          disabled={!confirming && (loading || !quote)}
+          onCancel={confirming ? () => setConfirming(false) : close}
+          cancelLabel={confirming ? t('goldLoans.renew.back') : undefined}
+          submitLabel={confirming ? t('goldLoans.renew.confirmSubmit') : t('goldLoans.renew.submit')}
+        />
+      )}
     >
-      <form id="gold-loan-renew-form" className="space-y-4" onSubmit={submit} noValidate>
+      <form id="gold-loan-renew-form" className="space-y-5" onSubmit={submit} noValidate>
         {error ? <Notice tone="error" title={error} /> : null}
         {confirming ? (
-          <Notice
-            tone="warn"
-            title={newDueDate
-              ? t('goldLoans.renew.confirm', { amount: money(interestToAdd), date: dateText(newDueDate) })
-              : t('goldLoans.renew.confirmNoDue', { amount: money(interestToAdd) })}
-          />
+          <div className="flex flex-col items-center rounded-2xl border border-amber-200 bg-amber-50 px-5 py-6 text-center text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+            <TriangleAlert size={32} aria-hidden />
+            <p className="mt-2 font-serif text-3xl font-semibold tabular-nums">{money(interestToAdd)}</p>
+            <p className="mt-2 max-w-sm text-sm leading-relaxed">
+              {newDueDate
+                ? t('goldLoans.renew.confirm', { amount: money(interestToAdd), date: dateText(newDueDate) })
+                : t('goldLoans.renew.confirmNoDue', { amount: money(interestToAdd) })}
+            </p>
+          </div>
         ) : (
           <>
-            <p className="text-sm text-secondary-600">{t('goldLoans.renew.hint')}</p>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <p className="rounded-xl bg-secondary-50 px-3 py-2.5 text-sm text-secondary-600 dark:bg-slate-800/60">{t('goldLoans.renew.hint')}</p>
+            <QuoteFigures quote={quote} loading={loading} error={quoteError} />
+            <div className="grid gap-4 sm:grid-cols-2">
               <DateField id="gl-renew-date" value={form.date} onChange={(date) => update({ date })} disabled={saving} />
               <div>
                 <label className="label" htmlFor="gl-renew-term">{t('goldLoans.renew.termMonths')}</label>
-                <input id="gl-renew-term" className="input" type="number" min="1" max="600" step="1" value={form.termMonths || ''} onChange={(event) => update({ termMonths: event.target.value })} disabled={saving} />
+                <input id="gl-renew-term" className="input" type="number" min="1" max="600" step="1" inputMode="numeric" value={form.termMonths || ''} onChange={(event) => update({ termMonths: event.target.value })} disabled={saving} />
                 {newDueDate ? (
-                  <p className="mt-1 text-[11px] text-secondary-500">{t('goldLoans.detail.dueDate')}: <LoanDate date={newDueDate} /></p>
+                  <p className="mt-1.5 text-xs text-secondary-500">{t('goldLoans.renew.newDue')} <LoanDate date={newDueDate} className="font-semibold text-ink" /></p>
                 ) : null}
               </div>
             </div>
-            <QuoteFigures quote={quote} loading={loading} error={quoteError} />
             <div>
-              <label className="label" htmlFor="gl-renew-note">{t('goldLoans.form.note')}</label>
+              <OptionalLabel htmlFor="gl-renew-note">{t('goldLoans.form.note')}</OptionalLabel>
               <input id="gl-renew-note" className="input" maxLength={500} value={form.note || ''} onChange={(event) => update({ note: event.target.value })} disabled={saving} />
             </div>
           </>
@@ -322,54 +343,82 @@ export function CloseLoanDialog({ isOpen, loan, kyc, onClose, onSaved }) {
   };
 
   const footer = result ? (
-    <div className="flex justify-end gap-2">
-      <button type="button" className="btn-secondary" onClick={printRelease}>
-        <Printer size={16} />
+    <div className="flex w-full flex-col-reverse gap-2 sm:w-auto sm:flex-row sm:justify-end">
+      <button type="button" className="btn-secondary min-h-[44px] gap-2" onClick={printRelease}>
+        <Printer size={16} aria-hidden />
         {t('goldLoans.detail.printRelease')}
       </button>
-      <button type="button" className="btn-primary" onClick={close}>{t('goldLoans.form.close')}</button>
+      <button type="button" className="btn-primary min-h-[44px]" onClick={close}>{t('goldLoans.form.close')}</button>
     </div>
   ) : <DialogButtons formId="gold-loan-close-form" saving={saving} disabled={loading || !quote} onCancel={close} submitLabel={t('goldLoans.close.submit')} />;
+  const goldBack = (loan?.items || []).filter((item) => !item.returnedOn);
 
   return (
     <Dialog isOpen={isOpen} onClose={close} title={`${t('goldLoans.close.title')} · ${loan?.loanNo || ''}`} size="md" footer={footer}>
       {result ? (
         <div className="space-y-3">
-          <div className="flex items-center gap-3 rounded-2xl bg-emerald-50 p-4 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-200">
-            <CheckCircle2 size={22} />
-            <div>
-              <p className="font-semibold">{t('goldLoans.close.saved')}</p>
-              <p className="text-sm tabular-nums">{money(result.paid)}</p>
-            </div>
-          </div>
+          <SavedPanel icon={CheckCircle2} title={t('goldLoans.close.saved')} amount={money(result.paid)} />
           <div className="hidden">
             <ReleaseReceipt ref={releaseRef} loan={result.loan} kyc={kyc} closing={{ date: result.date, paid: result.paid, waived: result.waived }} />
           </div>
         </div>
       ) : (
-        <form id="gold-loan-close-form" className="space-y-4" onSubmit={submit} noValidate>
+        <form id="gold-loan-close-form" className="space-y-5" onSubmit={submit} noValidate>
           {error ? <Notice tone="error" title={error} /> : null}
-          <DateField id="gl-close-date" value={form.date} onChange={(date) => update({ date })} disabled={saving} />
           <QuoteFigures quote={quote} loading={loading} error={quoteError} />
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="label" htmlFor="gl-close-waive">{t('goldLoans.close.waive')}</label>
-              <input id="gl-close-waive" className="input" type="number" min="0" max={interestDue || undefined} step="any" inputMode="decimal" value={form.waive || ''} onChange={(event) => update({ waive: event.target.value })} disabled={saving || !(interestDue > 0)} />
-              <p className="mt-1 text-[11px] text-secondary-500">{t('goldLoans.close.waiveHint', { amount: money(interestDue) })}</p>
-            </div>
-            <div className="rounded-xl bg-primary/5 px-3 py-2">
-              <FigureRow label={t('goldLoans.close.take')} value={quote ? money(take) : '—'} strong />
-            </div>
+
+          <div className="rounded-2xl bg-primary/[0.06] px-4 py-4" aria-live="polite">
+            <p className="text-sm font-semibold text-secondary-600">{t('goldLoans.close.take')}</p>
+            <p className="mt-0.5 font-serif text-3xl font-semibold tabular-nums text-primary">{quote ? money(take) : '—'}</p>
+            <p className="mt-1 text-xs text-secondary-500">{t('goldLoans.close.takeHint')}</p>
           </div>
+
+          {interestDue > 0 ? (
+            <details className="group rounded-2xl border border-secondary-200/80 dark:border-slate-700" open={waive > 0}>
+              <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-ink [&::-webkit-details-marker]:hidden">
+                {t('goldLoans.close.discount')}
+                <ChevronDown size={18} className="text-secondary-400 transition-transform group-open:rotate-180" aria-hidden />
+              </summary>
+              <div className="border-t border-secondary-100 px-4 py-3 dark:border-slate-800">
+                <label className="label" htmlFor="gl-close-waive">{t('goldLoans.close.waive')}</label>
+                <input id="gl-close-waive" className="input" type="number" min="0" max={interestDue || undefined} step="any" inputMode="decimal" value={form.waive || ''} onChange={(event) => update({ waive: event.target.value })} disabled={saving} />
+                <p className="mt-1.5 text-xs text-secondary-500">{t('goldLoans.close.waiveHint', { amount: money(interestDue) })}</p>
+              </div>
+            </details>
+          ) : null}
+
+          {goldBack.length ? (
+            <div className="rounded-2xl border border-secondary-200/80 px-4 py-3 dark:border-slate-700">
+              <p className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <PackageCheck size={16} className="text-emerald-600" aria-hidden />
+                {t('goldLoans.close.goldBack')}
+              </p>
+              <ul className="mt-2 space-y-1.5 text-sm">
+                {goldBack.map((item) => (
+                  <li key={item.id} className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 truncate text-ink">
+                      {[item.description, item.purity].filter(Boolean).join(' · ')}
+                      <span className="ml-2 font-mono text-xs text-secondary-500">{item.serialNo}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-secondary-600">{toNumber(item.netWeightGrams) > 0 ? formatTolaLal(item.netWeightGrams, t) : ''}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {take > 0 ? (
             <PaymentMethodFields
               value={{ paymentMethod: form.paymentMethod, bankId: form.bankId }}
               onChange={(next) => update({ paymentMethod: next.paymentMethod, bankId: next.bankId || '' })}
             />
           ) : null}
-          <div>
-            <label className="label" htmlFor="gl-close-note">{t('goldLoans.form.note')}</label>
-            <input id="gl-close-note" className="input" maxLength={500} value={form.note || ''} onChange={(event) => update({ note: event.target.value })} disabled={saving} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <DateField id="gl-close-date" value={form.date} onChange={(date) => update({ date })} disabled={saving} />
+            <div>
+              <OptionalLabel htmlFor="gl-close-note">{t('goldLoans.form.note')}</OptionalLabel>
+              <input id="gl-close-note" className="input" maxLength={500} value={form.note || ''} onChange={(event) => update({ note: event.target.value })} disabled={saving} />
+            </div>
           </div>
         </form>
       )}
@@ -428,11 +477,11 @@ export function VoidEntryDialog({ isOpen, loan, entry, onlyEntry = false, onClos
       onClose={close}
       title={t('goldLoans.voidDialog.title')}
       size="sm"
-      footer={<DialogButtons formId="gold-loan-void-form" saving={saving} onCancel={close} submitLabel={t('goldLoans.voidDialog.submit')} />}
+      footer={<DialogButtons formId="gold-loan-void-form" saving={saving} onCancel={close} submitLabel={t('goldLoans.voidDialog.submit')} danger />}
     >
-      <form id="gold-loan-void-form" className="space-y-3" onSubmit={submit} noValidate>
+      <form id="gold-loan-void-form" className="space-y-4" onSubmit={submit} noValidate>
         {entry ? (
-          <p className="text-sm text-secondary-600">
+          <p className="rounded-xl bg-rose-50 px-3 py-3 text-sm leading-relaxed text-rose-900 dark:bg-rose-500/10 dark:text-rose-100">
             {t('goldLoans.voidDialog.body', {
               kind: t(`goldLoans.history.kinds.${entry.kind}`),
               amount: money(amount),
@@ -444,7 +493,7 @@ export function VoidEntryDialog({ isOpen, loan, entry, onlyEntry = false, onClos
         {error ? <Notice tone="error" title={error} /> : null}
         <div>
           <label className="label" htmlFor="gl-void-reason">{t('goldLoans.voidDialog.reason')}</label>
-          <textarea id="gl-void-reason" className="input min-h-[80px]" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} disabled={saving} autoFocus />
+          <textarea id="gl-void-reason" className="input min-h-[96px]" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} disabled={saving} autoFocus />
         </div>
       </form>
     </Dialog>
