@@ -59,12 +59,12 @@ export default function PhotosField({ id, label, value = [], onChange, disabled 
       {label ? <p className="label">{label}</p> : null}
       <div className="flex flex-wrap items-center gap-2">
         {photos.map((url) => (
-          <div key={url} className="relative h-14 w-14 overflow-hidden rounded-lg border border-secondary-200 bg-mist">
+          <div key={url} className="relative h-20 w-20 overflow-hidden rounded-xl border border-secondary-200 bg-mist">
             <img src={url} alt="" className="h-full w-full object-cover" />
             {!disabled ? (
               <button
                 type="button"
-                className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-0.5 text-white"
+                className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white"
                 aria-label={t('goldLoans.items.photoRemove')}
                 onClick={() => onChange?.(photos.filter((entry) => entry !== url))}
               >
@@ -76,11 +76,11 @@ export default function PhotosField({ id, label, value = [], onChange, disabled 
         {!disabled && photos.length < MAX_PHOTOS ? (
           <button
             type="button"
-            className="flex h-14 min-w-14 items-center justify-center gap-1 rounded-lg border border-dashed border-secondary-300 px-2 text-xs font-semibold text-secondary-600 hover:bg-mist"
+            className="flex h-20 min-w-20 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-secondary-300 px-3 text-xs font-semibold text-secondary-600 transition hover:border-primary hover:bg-primary/5 hover:text-primary"
             onClick={() => inputRef.current?.click()}
             disabled={busy}
           >
-            {busy ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}
+            {busy ? <Loader2 size={20} className="animate-spin" aria-hidden /> : <ImagePlus size={20} aria-hidden />}
             {busy ? t('goldLoans.items.photoUploading') : t('goldLoans.items.photoUpload')}
           </button>
         ) : null}
