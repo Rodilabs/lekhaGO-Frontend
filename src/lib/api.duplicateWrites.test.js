@@ -69,7 +69,7 @@ describe("saves marked with an Idempotency-Key", () => {
 
   it("sends the key as a header", async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ id: "s1" }));
-    await api.createService({ grandTotal: 1 }, { idempotencyKey: "key-12345678" });
+    await api.createService({ partyId: "p1", grandTotal: 1 }, { idempotencyKey: "key-12345678" });
     expect(globalThis.fetch.mock.calls[0][1].headers["Idempotency-Key"]).toBe("key-12345678");
   });
 
