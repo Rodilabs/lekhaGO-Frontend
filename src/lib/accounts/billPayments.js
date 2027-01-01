@@ -22,18 +22,35 @@ export function paymentMethodLabel(payment) {
   return String(payment?.bank?.name || payment?.label || payment?.paymentMethod || '').trim();
 }
 
-/** Each way a bill was paid, once, in the order first used. */
-export function distinctPaymentMethods(payments = []) {
+/** One key per way of paying: `bank:<id>` for a bank, else the method's name in lower case. */
+export function paymentMethodKey(payment) {
+  if (payment?.bank?.id) return `bank:${payment.bank.id}`;
+  return paymentMethodLabel(payment).toLowerCase();
+}
+
+/** Each way a bill was paid, once, in the order first used: `{ key, label }`. */
+export function distinctPaymentMethodOptions(payments = []) {
   const seen = new Set();
-  const labels = [];
+  const options = [];
   for (const payment of payments) {
     const label = paymentMethodLabel(payment);
-    const key = payment?.bank?.id ? `bank:${payment.bank.id}` : label.toLowerCase();
+    const key = paymentMethodKey(payment);
     if (!label || seen.has(key)) continue;
     seen.add(key);
-    labels.push(label);
+    options.push({ key, label });
   }
-  return labels;
+  return options;
+}
+
+/** Each way a bill was paid, once, in the order first used. */
+export function distinctPaymentMethods(payments = []) {
+  return distinctPaymentMethodOptions(payments).map((option) => option.label);
+}
+
+/** The bill row and the payments made one way (all of them when `methodKey` is empty). */
+export function filterEntriesByMethod(entries = [], methodKey = '') {
+  if (!methodKey) return entries;
+  return entries.filter((entry) => entry?.kind !== 'payment' || paymentMethodKey(entry) === methodKey);
 }
 
 /** Where a bill's own page lives. */

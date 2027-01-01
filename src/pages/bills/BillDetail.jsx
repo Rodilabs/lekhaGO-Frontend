@@ -12,7 +12,7 @@ import { useReportFormat, formatQuantity } from '@/lib/accounts/format.js';
 import { useReportQuery } from '@/lib/accounts/useReportQuery.js';
 import {
   BILL_DETAIL_TYPES,
-  distinctPaymentMethods,
+  distinctPaymentMethodOptions,
   getBillPayments,
 } from '@/lib/accounts/billPayments.js';
 import { getServiceItems } from '@/pages/services/serviceOrderUtils.js';
@@ -105,6 +105,7 @@ export default function BillDetail() {
 
   const validType = BILL_DETAIL_TYPES.includes(type);
   const tab = searchParams.get('tab') === 'payments' ? 'payments' : 'overview';
+  const methodFilter = searchParams.get('method') || '';
 
   const [record, setRecord] = useState(null);
   const [recordLoading, setRecordLoading] = useState(true);
@@ -137,13 +138,23 @@ export default function BillDetail() {
   const bill = history.data?.bill || null;
   const totals = history.data?.totals || null;
   const payments = useMemo(() => getBillPayments(history.data), [history.data]);
-  const methods = useMemo(() => distinctPaymentMethods(payments), [payments]);
+  const methods = useMemo(() => distinctPaymentMethodOptions(payments), [payments]);
+  const activeMethod = methods.find((method) => method.key === methodFilter) || null;
   const billType = bill?.type || type;
 
   const setTab = (next) => {
     const params = new URLSearchParams(searchParams);
     if (next === 'overview') params.delete('tab');
     else params.set('tab', next);
+    setSearchParams(params, { replace: true });
+  };
+
+  // A Paid by choice opens Transaction history with only the payments made that way.
+  const showMethod = (key) => {
+    const params = new URLSearchParams(searchParams);
+    params.set('tab', 'payments');
+    if (key) params.set('method', key);
+    else params.delete('method');
     setSearchParams(params, { replace: true });
   };
 
@@ -245,11 +256,37 @@ export default function BillDetail() {
                 <Layers size={12} aria-hidden /> {t('moneyTrail.bill.severalMethods')}
               </span>
             ) : null}
-            {methods.map((method) => (
-              <span key={method} className="rounded-full border border-secondary-200 px-2.5 py-1 font-medium text-ink-light dark:border-slate-700 dark:text-secondary-300">
-                {method}
-              </span>
-            ))}
+            <button
+              type="button"
+              onClick={() => showMethod('')}
+              aria-pressed={tab === 'payments' && !activeMethod}
+              className={`rounded-full border px-2.5 py-1 font-medium transition ${
+                tab === 'payments' && !activeMethod
+                  ? 'border-primary bg-primary text-white'
+                  : 'border-secondary-200 text-ink-light hover:border-primary hover:text-primary dark:border-slate-700 dark:text-secondary-300'
+              }`}
+              data-testid="bill-method-all"
+            >
+              {t('accounts.payments.allTransactions')}
+            </button>
+            {methods.map((method) => {
+              const active = tab === 'payments' && activeMethod?.key === method.key;
+              return (
+                <button
+                  key={method.key}
+                  type="button"
+                  onClick={() => showMethod(method.key)}
+                  aria-pressed={active}
+                  className={`rounded-full border px-2.5 py-1 font-medium transition ${
+                    active
+                      ? 'border-primary bg-primary text-white'
+                      : 'border-secondary-200 text-ink-light hover:border-primary hover:text-primary dark:border-slate-700 dark:text-secondary-300'
+                  }`}
+                >
+                  {method.label}
+                </button>
+              );
+            })}
           </div>
         ) : null}
       </section>
@@ -288,6 +325,9 @@ export default function BillDetail() {
               id={id}
               refreshKey={String(reloadKey)}
               onPaymentSaved={handlePaymentSaved}
+              methodFilter={activeMethod?.key || ''}
+              methodFilterLabel={activeMethod?.label || ''}
+              onShowAllMethods={() => showMethod('')}
             />
           ) : (
             <Notice title={t('moneyTrail.bill.noAccess')} tone="info" />
