@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { studentsEn } from './students/strings.js';
-import { goldLoansEn } from './goldLoans/strings.js';
+import { studentsEn, studentsNe } from './students/strings.js';
+import { goldLoansEn, goldLoansNe } from './goldLoans/strings.js';
 import { onlineOrdersEn, onlineOrdersNe } from './onlineStore/strings.js';
 import { accountsEn, accountsNe } from './accounts/strings.js';
 import { openingCashEn, openingCashNe } from './finance/openingCashStrings.js';
@@ -6235,6 +6235,8 @@ const dictionaries = {
     storeStorage: storeStorageNe,
     receiptPrinter: receiptPrinterNe,
     moneyTrail: moneyTrailNe,
+    students: studentsNe,
+    goldLoans: goldLoansNe,
   },
 };
 
